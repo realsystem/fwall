@@ -1,0 +1,6 @@
+[NetDev]
+Name=<LAB_IF>
+Kind=vlan
+
+[VLAN]
+Id=<LAB_VLAN>

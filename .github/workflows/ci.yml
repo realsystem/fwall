@@ -1,0 +1,21 @@
+name: static
+on: [push, pull_request]
+permissions: { contents: read }
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d && chmod +x /usr/sbin/policy-rc.d
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends shellcheck python3 nftables suricata unbound \
+            dns-root-data kea-dhcp4-server curl ca-certificates kmod
+          v=$(sed -n 's/^VECTOR_VERSION=//p' config.env.example)
+          curl -fsSLo /tmp/v.deb "https://github.com/vectordotdev/vector/releases/download/v$v/vector_$v-1_amd64.deb"
+          echo "$(sed -n 's/^VECTOR_SHA256=//p' config.env.example)  /tmp/v.deb" | sha256sum -c -
+          apt-get install -y -q /tmp/v.deb
+      - run: tests/static.sh

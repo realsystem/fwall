@@ -1,0 +1,10 @@
+#@if SURICATA_SOURCE=ppa
+# Take Suricata from the OISF PPA, and nothing else.
+Package: *
+Pin: release o=LP-PPA-oisf-suricata-stable
+Pin-Priority: 1
+
+Package: suricata suricata-update libhtp* libhs*
+Pin: release o=LP-PPA-oisf-suricata-stable
+Pin-Priority: 700
+#@endif

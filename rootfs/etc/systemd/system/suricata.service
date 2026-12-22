@@ -1,0 +1,42 @@
+# Replaces the packaged unit (both the Ubuntu and the PPA one).
+[Unit]
+Description=Suricata inline IPS (NFQUEUE)
+Documentation=man:suricata(8)
+# No network or firewall dependency: the queues are fail-open, so order is free
+# and a Suricata failure can never hold up routing.
+After=nftables.service systemd-tmpfiles-setup.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=suricata
+Group=suricata
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_NICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_NICE
+ExecStart=/usr/bin/suricata -c /etc/suricata/suricata.yaml -q <SURICATA_QUEUES>
+ExecReload=/usr/bin/suricatasc -c ruleset-reload-nonblocking
+Restart=always
+RestartSec=10
+# Loading a full ET ruleset on an N-series CPU can take a minute.
+TimeoutStartSec=300
+TimeoutStopSec=20
+RuntimeDirectory=suricata
+LogsDirectory=suricata
+LogsDirectoryMode=0750
+LimitNOFILE=65536
+LimitMEMLOCK=infinity
+LimitRTPRIO=50
+# If memory runs out, kill Suricata first. Traffic then flows uninspected.
+MemoryMax=8G
+OOMScoreAdjust=800
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/log/suricata /run/suricata /var/lib/suricata
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6 AF_PACKET
+
+[Install]
+WantedBy=multi-user.target

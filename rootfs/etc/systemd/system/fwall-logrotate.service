@@ -1,0 +1,7 @@
+[Unit]
+Description=Size-based rotation of Suricata logs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate --state /var/lib/fwall/logrotate.state /etc/fwall/logrotate.conf
+EnvironmentFile=/etc/fwall/fwall.env

@@ -1,0 +1,9 @@
+# suricata-update settings. Run through `fwall-ips update`, not directly.
+disable-conf: /etc/suricata/update/disable.conf
+modify-conf: /etc/suricata/update/modify.conf
+# Symlink switched by `fwall-ips mode ids|ips`.
+drop-conf: /etc/suricata/update/drop.conf
+local:
+  - /etc/suricata/rules/fwall-local.rules
+ignore:
+  - "*deleted.rules"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Kill Suricata if it holds packets without a verdict
+After=nftables.service
+
+[Service]
+ExecStart=/usr/local/sbin/fwall-nfq-watchdog
+EnvironmentFile=/etc/fwall/fwall.env
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

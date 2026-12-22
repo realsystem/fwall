@@ -1,0 +1,26 @@
+#!/bin/bash
+# Lint and validate every config with the real daemons. Needs Ubuntu 26.04 with the
+# packages installed, root, and a kernel with nft_queue for the queue rules.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python3 tests/render_test.py
+# shellcheck disable=SC2046
+shellcheck -S warning -e SC1091 install.sh tests/*.sh tests/vm/*.sh $(grep -rl '^#!/bin/bash' rootfs/usr/local/sbin)
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+for f in $(grep -rl 'python3$' rootfs/usr/local/sbin) rootfs/usr/local/lib/fwall/*.py; do
+	python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f"; done
+for variant in "" "s/^SIEM_TYPE=.*/SIEM_TYPE=opensearch/;s/^TAILSCALE_ENABLE=.*/TAILSCALE_ENABLE=yes/;s/^IPS_EAST_WEST=.*/IPS_EAST_WEST=yes/;s/^WG_ENABLE=.*/WG_ENABLE=no/"; do
+	sed "$variant" config.env.example >"$T/c.env"
+	./render.py "$T/c.env" "$T/b"
+	B=$T/b/rootfs/etc
+	{ grep -v '^include' $B/nftables.conf; cat $B/nftables.d/*.nft; } >"$T/all.nft"
+	modprobe nft_queue 2>/dev/null || sed -i 's/queue flags bypass to .*/counter/' "$T/all.nft"
+	unshare -n nft -c -f "$T/all.nft"; unshare -n nft -c -f $B/fwall/emergency.nft
+	unbound-checkconf $B/unbound/unbound.conf.d/fwall.conf
+	mkdir -p "$T/log"; suricata -T -c $B/suricata/suricata.yaml -S $B/suricata/rules/fwall-local.rules -l "$T/log"
+	if command -v vector >/dev/null; then vector validate --no-environment $B/vector/vector.yaml; fi
+	# Kea insists that interfaces exist, so check the rest.
+	install -d -m 0750 /run/kea /run/lock/kea
+	sed 's/"interfaces": \[.*/"interfaces": [ ],/' $B/kea/kea-dhcp4.conf >"$T/kea.conf"; kea-dhcp4 -t "$T/kea.conf"
+done
+echo "static checks passed"

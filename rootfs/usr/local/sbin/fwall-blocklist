@@ -1,0 +1,80 @@
+#!/usr/bin/python3
+"""Load IP reputation feeds into nftables sets, dropped before conntrack.
+
+A feed that cannot be downloaded, or that looks wrong, leaves its last good copy
+in place. The swap is one nftables transaction, so there is never a gap.
+"""
+import ipaddress as ip
+import json
+import os
+import pathlib
+import sys
+import urllib.request
+
+sys.path.insert(0, "/usr/local/lib/fwall")
+from fwall_common import log, run  # noqa: E402
+
+CACHE = pathlib.Path("/var/lib/fwall/feeds")
+# name: (url, format, smallest believable size)
+FEEDS = {
+    "spamhaus-drop4": ("https://www.spamhaus.org/drop/drop_v4.json", "ndjson", 100),
+    "spamhaus-drop6": ("https://www.spamhaus.org/drop/drop_v6.json", "ndjson", 5),
+    # Nearly empty since the 2024 botnet takedowns, so any size is fine.
+    "feodo": ("https://feodotracker.abuse.ch/downloads/ipblocklist.txt", "text", 0),
+}
+TAG = "fwall-blocklist"
+
+
+def parse(text, fmt):
+    for line in text.splitlines():
+        line = line.strip()
+        if fmt == "ndjson":
+            try:
+                line = json.loads(line).get("cidr", "")
+            except (ValueError, AttributeError):
+                continue
+        line = line.split("#")[0].split(";")[0].strip()
+        if not line:
+            continue
+        try:
+            n = ip.ip_network(line, strict=False)
+        except ValueError:
+            continue
+        # A poisoned feed must not cut off a huge range or the LAN.
+        if n.is_global and n.prefixlen >= (8 if n.version == 4 else 19):
+            yield n
+
+
+def main():
+    CACHE.mkdir(parents=True, exist_ok=True)
+    nets = {4: set(), 6: set()}
+    for name, (url, fmt, least) in FEEDS.items():
+        f = CACHE / name
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "fwall-blocklist"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                text = r.read(20_000_000).decode("utf-8", "replace")
+            if len(list(parse(text, fmt))) < least:
+                raise ValueError("too few entries")
+            f.write_text(text)
+        except Exception as e:  # noqa: BLE001
+            log(TAG, f"{name}: {e}; using the cached copy", True)
+        if f.exists():
+            for n in parse(f.read_text(), fmt):
+                nets[n.version].add(n)
+    script = ""
+    for v, s in nets.items():
+        merged = [str(n) for n in ip.collapse_addresses(s)]
+        script += f"flush set inet fwall_dyn feed{v}\n"
+        if merged:
+            script += f"add element inet fwall_dyn feed{v} {{ {', '.join(merged)} }}\n"
+    r = run("nft", "-f", "-", stdin=script, timeout=60)
+    if r.returncode:
+        log(TAG, f"nft: {r.stderr.strip()[:300]}", True)
+        sys.exit(1)
+    log(TAG, f"loaded {len(nets[4])} IPv4 and {len(nets[6])} IPv6 networks")
+
+
+if __name__ == "__main__":
+    os.umask(0o027)
+    main()

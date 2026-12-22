@@ -1,0 +1,9 @@
+# Add to the Prometheus server. The router accepts scrapes only from PROMETHEUS_IP.
+scrape_configs:
+  - job_name: fwall
+    scrape_interval: 15s
+    static_configs:
+      - targets: [ "10.10.20.1:9100" ]   # router address in the Prometheus VLAN
+        labels: { host: fwall }
+rule_files:
+  - fwall-alerts.yml

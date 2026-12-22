@@ -1,0 +1,11 @@
+// Security updates install by themselves. The router never reboots on its own.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+Unattended-Upgrade::Automatic-Reboot "false";
+#@if SURICATA_SOURCE=ppa
+// Suricata parses hostile traffic, so its fixes install too. The restart is fail-open.
+Unattended-Upgrade::Origins-Pattern { "origin=LP-PPA-oisf-suricata-stable"; };
+#@endif
+// We change packaged config files on purpose. Without this, unattended-upgrades
+// skips every package whose config file differs, Suricata included.
+Dpkg::Options { "--force-confdef"; "--force-confold"; };

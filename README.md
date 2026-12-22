@@ -1,0 +1,103 @@
+# fwall
+
+An edge router, stateful firewall and inline IPS for a home network behind AT&T Fiber.
+Plain Ubuntu Server 26.04 LTS, `systemd-networkd`, `nftables` and Suricata, all from this repo.
+No web GUI.
+
+```
+AT&T gateway ── wan0 ┌──────────────────────────┐ lan0 (SFP+, 802.1Q trunk)
+(IP Passthrough)     │ nftables → Suricata (NFQ) │──── PowerConnect 8132 ── VLAN 10 Main
+                     │ Unbound · Kea · chrony    │                      ├─ VLAN 20 Lab/Servers
+laptop ───── mgmt0 ──│ WireGuard · Vector        │                      ├─ VLAN 30 IoT/Cameras
+(emergency port)     └──────────────────────────┘                      └─ VLAN 99 OOB management
+```
+
+## Quick start
+
+```bash
+git clone https://github.com/realsystem/fwall && cd fwall
+cp config.env.example config.env     # fill in the table below
+sudo ./install.sh check              # changes nothing
+sudo ./install.sh install            # packages, configs, services
+# read docs/runbook.md, then reboot and move the cables
+```
+
+Later changes: edit the repo or `config.env`, then
+
+```bash
+sudo ./install.sh deploy             # validates, copies, restarts only what changed
+sudo fwall-fw apply                  # firewall only: live, reverts in 60 s
+sudo fwall-fw confirm                # from a NEW ssh login: keep it
+```
+
+## Placeholders
+
+Files under `rootfs/` use `<NAME>` placeholders. `render.py` fills them from `config.env` and
+refuses missing, unknown, overlapping or malformed values.
+
+| Placeholder | Example | Meaning |
+|---|---|---|
+| `<HOSTNAME>` `<DOMAIN>` `<TIMEZONE>` | `fwall` `home.arpa` `America/Los_Angeles` | Identity and local DNS zone |
+| `<WAN_IF>` / `<WAN_MAC>` | `wan0` | Port to the AT&T gateway, pinned by MAC |
+| `<LAN_SFP_IF>` / `<LAN_MAC>` | `lan0` | 10GbE trunk to the switch, pinned by MAC |
+| `<MGMT_MAC>` | empty | Spare copper port as emergency console. **Recommended** |
+| `<ATT_GW_IP>` | `192.168.1.254` | AT&T gateway's own page, reachable from Main |
+| `<MAIN_VLAN>` `<LAB_VLAN>` `<IOT_VLAN>` `<OOB_VLAN>` | `10` `20` `30` `99` | VLAN IDs |
+| `<…_GW_CIDR>` `<…_POOL>` | `10.10.10.1/24` | Router address and DHCP pool per VLAN |
+| `<ADMIN_IPS>` | `10.10.10.10,10.10.10.11` | Main hosts allowed to SSH in and reach OOB |
+| `<NVR_IP>` | `10.10.20.30` | Camera recorder |
+| `<SIEM_SERVER_IP>` `<SIEM_TYPE>` `<SIEM_PORT>` | `10.10.20.40` `loki` `3100` | Log target, `loki` or `opensearch` |
+| `<PROMETHEUS_IP>` | `10.10.20.41` | The only host allowed to scrape metrics |
+| `<WEBHOOK_URL>` | empty | Alert webhook (Slack, Discord, or generic JSON) |
+| `<WG_ENABLE>` `<WG_PORT>` `<WG_GW_CIDR>` `<WG_ADMIN_IPS>` | `yes` `51820` `10.10.200.1/24` | WireGuard |
+| `<TAILSCALE_ENABLE>` | `no` | Accept traffic from `tailscale0` |
+| `<SURICATA_SOURCE>` | `ppa` | `ppa` (OISF stable) or `archive` (Ubuntu universe) |
+| `<SURICATA_CPUS>` | `1,2,3` | Physical cores for inspection, one queue each |
+| `<IPS_EAST_WEST>` | `no` | Also inspect Main↔Lab |
+| `<DNS_BLOCKLIST_URL>` | HaGeZi Pro (RPZ) | DNS blocklist |
+| `<VECTOR_VERSION>` `<VECTOR_SHA256>` | `0.63.0` | Pinned log shipper package |
+
+`render.py` derives the rest, such as `<MAIN_IF>`, `<MAIN_NET>`, `<HOME_NETS>` and `<NFT_QUEUES>`.
+
+## What may talk to what
+
+| from ↓ to → | WAN | Main | Lab | IoT | OOB | Router |
+|---|---|---|---|---|---|---|
+| **WAN** | – | no | no | no | no | WireGuard only |
+| **Main** | yes | – | yes | yes | admins, listed ports | DNS NTP DHCP; SSH for admins |
+| **Lab** | yes | no | – | NVR → cameras | Prometheus → exporters | DNS NTP DHCP; metrics for Prometheus |
+| **IoT** | no | no | camera → NVR video | – | no | DNS NTP DHCP |
+| **OOB** | no | no | no | no | – | DNS NTP DHCP SSH |
+| **WireGuard** | yes | yes | yes | admins | admins | DNS NTP; SSH for admins |
+
+Replies to allowed connections always pass. `tests/vm/matrix.py` checks this table with real connections.
+
+## When things break
+
+| Failure | What happens |
+|---|---|
+| Suricata crashes, is stopped or updating | Kernel accepts packets directly (`queue flags bypass`) |
+| Suricata too slow | Overflow is accepted, not dropped (`fail-open: yes`), and alerted |
+| Suricata hangs | Watchdog kills it within seconds, then it restarts |
+| Out of memory | Vector and Suricata die first; DNS and DHCP last |
+| Bad firewall change | Reverts by itself unless confirmed from a new login |
+| `/etc/nftables.conf` broken at boot | Last confirmed ruleset, then a built-in emergency ruleset |
+| Bad network change | Reverts after 120 s |
+| Disk filling | Log sizes are capped; at 95% old IDS logs are deleted and a 256 MB reserve is freed |
+| SIEM down | Vector buffers up to 1 GB on disk, then drops new events |
+| Webhook down | Alerts queue on disk and are sent later |
+| WAN down | Local routing, DNS for local names and DHCP keep working; alert sent |
+| Kernel hang or panic | Hardware watchdog or panic timer reboots the box |
+| Switch or VLANs broken | Plug a laptop into the emergency port |
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `config.env.example`, `render.py`, `install.sh` | Settings, templating, installation |
+| `rootfs/` | Every file as it lands on the router |
+| `server/` | Prometheus scrape config and alert rules |
+| `docs/architecture.md` | Design decisions, including NFQUEUE versus AF_PACKET |
+| `docs/runbook.md` | Installation, AT&T settings, cutover, rollback |
+| `docs/operations.md` | IDS→IPS switch, VPN, DNS, logs, commands, tuning |
+| `tests/` | Static checks, and a two-VM lab that tests the installed router |

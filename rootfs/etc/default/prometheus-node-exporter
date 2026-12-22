@@ -1,0 +1,2 @@
+# nftables limits port 9100 to <PROMETHEUS_IP>.
+ARGS="--collector.textfile.directory=/var/lib/prometheus/node-exporter --collector.systemd --collector.systemd.unit-include=(suricata|unbound|kea-dhcp4-server|vector|chrony|nftables|systemd-networkd|fwall-.*)\\.service --collector.conntrack --collector.softnet --collector.thermal_zone --collector.hwmon --collector.ethtool --collector.ethtool.device-include=^(<WAN_IF>|<LAN_SFP_IF>)$"

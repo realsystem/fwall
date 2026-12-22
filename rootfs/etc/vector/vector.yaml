@@ -1,0 +1,112 @@
+# Ships Suricata events, firewall drops and service logs to the SIEM.
+# Every sink has a bounded disk buffer and drops new events when it is full, so
+# an unreachable SIEM can never fill the disk or slow the router.
+# Check with: vector validate --no-environment /etc/vector/vector.yaml
+data_dir: /var/lib/vector
+
+sources:
+  eve:
+    type: file
+    include: [ /var/log/suricata/eve.json ]
+    read_from: end
+    max_line_bytes: 1048576
+  journal:
+    type: journald
+    current_boot_only: true
+
+transforms:
+  suricata:
+    type: remap
+    inputs: [ eve ]
+    drop_on_error: true
+    source: |
+      . = object!(parse_json!(string!(.message)))
+      .timestamp = parse_timestamp(.timestamp, "%+") ?? now()
+      .log_source = "suricata"
+      .kind = string(.event_type) ?? "unknown"
+      .level = "info"
+      if .kind == "alert" {
+        .level = if .alert.severity == 1 { "error" } else { "warning" }
+      }
+
+  # Unbound answers clients from the router, so Suricata sees each query and reply.
+  # Flow records outnumber everything else; remove the filter to keep them.
+  suricata_kept:
+    type: filter
+    inputs: [ suricata ]
+    condition: '.kind != "flow"'
+
+  firewall_only:
+    type: filter
+    inputs: [ journal ]
+    condition: '._TRANSPORT == "kernel" && contains(string(.message) ?? "", "NFT_DROP_")'
+
+  # "NFT_DROP_WAN IN=wan0 OUT= SRC=... DST=... PROTO=TCP SPT=... DPT=..."
+  firewall:
+    type: remap
+    inputs: [ firewall_only ]
+    source: |
+      raw = string!(.message)
+      start = find(raw, "NFT_DROP_")
+      raw = slice!(raw, start)
+      ts = .timestamp
+      kv = parse_key_value(raw, field_delimiter: " ", key_value_delimiter: "=", whitespace: "strict") ?? {}
+      . = {
+        "timestamp": ts, "log_source": "nftables", "level": "warning",
+        "kind": split(raw, " ")[0],
+        "in_iface": kv.IN, "out_iface": kv.OUT,
+        "src_ip": kv.SRC, "dest_ip": kv.DST, "proto": kv.PROTO,
+        "src_port": to_int(kv.SPT) ?? null, "dest_port": to_int(kv.DPT) ?? null,
+        "message": raw
+      }
+
+  services_only:
+    type: filter
+    inputs: [ journal ]
+    condition: >-
+      ._TRANSPORT != "kernel" &&
+      includes(["unbound", "kea-dhcp4", "suricata", "sshd", "sshd-session", "sudo", "systemd-networkd",
+      "chronyd", "fwall-notify", "fwall-responder", "fwall-health", "fwall-fw", "fwall-ips",
+      "fwall-nfq-watchdog", "fwall-blocklist"], .SYSLOG_IDENTIFIER)
+
+  services:
+    type: remap
+    inputs: [ services_only ]
+    source: |
+      prio = to_int(.PRIORITY) ?? 6
+      level = if prio <= 3 { "error" } else if prio == 4 { "warning" } else { "info" }
+      . = {
+        "timestamp": .timestamp, "log_source": "service",
+        "kind": string(.SYSLOG_IDENTIFIER) ?? "unknown",
+        "level": level,
+        "message": .message
+      }
+
+sinks:
+#@if SIEM_TYPE=loki
+  siem:
+    type: loki
+    inputs: [ suricata_kept, firewall, services ]
+    endpoint: http://<SIEM_SERVER_IP>:<SIEM_PORT>
+    encoding: { codec: json }
+    # Few, low-cardinality labels. Query the rest with `| json`.
+    labels:
+      host: <HOSTNAME>
+      source: "{{ log_source }}"
+      kind: "{{ kind }}"
+      level: "{{ level }}"
+    out_of_order_action: accept
+    healthcheck: { enabled: false }
+    buffer: { type: disk, max_size: 1073741824, when_full: drop_newest }
+#@endif
+#@if SIEM_TYPE=opensearch
+  siem:
+    type: elasticsearch
+    inputs: [ suricata_kept, firewall, services ]
+    endpoints: [ "http://<SIEM_SERVER_IP>:<SIEM_PORT>" ]
+    api_version: v7
+    mode: bulk
+    bulk: { action: create, index: "fwall-{{ log_source }}-%Y.%m.%d" }
+    healthcheck: { enabled: false }
+    buffer: { type: disk, max_size: 1073741824, when_full: drop_newest }
+#@endif

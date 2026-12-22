@@ -1,0 +1,7 @@
+[Unit]
+Description=Router health checks and alert delivery
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fwall-health
+EnvironmentFile=/etc/fwall/fwall.env

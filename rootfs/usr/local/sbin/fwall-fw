@@ -1,0 +1,125 @@
+#!/bin/bash
+# Safe nftables changes with a dead-man's switch.
+#   fwall-fw check   [DIR]           validate only
+#   fwall-fw apply   [DIR] [-t SEC]  load, and roll back unless confirmed in time
+#   fwall-fw confirm [--force]       keep the change; run it from a NEW login
+#   fwall-fw rollback                go back to the last confirmed ruleset now
+#   fwall-fw boot                    used by nftables.service
+#   fwall-fw status
+set -uo pipefail
+STATE=/var/lib/fwall/nft
+STAGED=/var/lib/fwall/staged
+GOOD=$STATE/good.nft
+PENDING=$STATE/pending
+EMERGENCY=/etc/fwall/emergency.nft
+UNIT=fwall-rollback
+
+log() { echo "fwall-fw: $*"; logger -t fwall-fw -- "$*" 2>/dev/null || true; }
+die() { log "ERROR: $*"; exit 1; }
+[ "$(id -u)" = 0 ] || die "must run as root"
+mkdir -p "$STATE"
+
+# Expand the include line, so a whole ruleset is one file that cannot be
+# half-updated.
+flatten() {
+	local dir=$1
+	[ -f "$dir/nftables.conf" ] || return 1
+	compgen -G "$dir/nftables.d/*.nft" >/dev/null || return 1
+	grep -v '^include ' "$dir/nftables.conf" && cat "$dir"/nftables.d/*.nft
+}
+
+validate() {
+	grep -q 'ANTI-LOCKOUT' "$1" || { log "refused: the ANTI-LOCKOUT rule is missing"; return 1; }
+	nft -c -f "$1"
+}
+
+disarm() { systemctl stop "$UNIT.timer" "$UNIT.service" 2>/dev/null; systemctl reset-failed "$UNIT.service" 2>/dev/null; true; }
+
+cmd=${1:-status}; shift || true
+case $cmd in
+check)
+	tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+	flatten "${1:-$STAGED}" >"$tmp" || die "no ruleset in ${1:-$STAGED}"
+	validate "$tmp" && log "ruleset is valid"
+	;;
+apply)
+	dir=$STAGED timeout=60
+	while [ $# -gt 0 ]; do case $1 in
+		-t) timeout=${2:-}; shift 2 || die "-t needs a value" ;;
+		*) dir=$1; shift ;;
+	esac; done
+	[[ $timeout =~ ^[0-9]+$ ]] && [ "$timeout" -ge 10 ] || die "timeout must be 10 seconds or more"
+	exec 9>"$STATE/lock"; flock -n 9 || die "another apply is running"
+	[ -e "$PENDING" ] && die "a change is already waiting: confirm or rollback first"
+	flatten "$dir" >"$STATE/candidate.nft" || die "no ruleset in $dir"
+	validate "$STATE/candidate.nft" || die "ruleset rejected, nothing changed"
+	# Arm the switch BEFORE loading. systemd runs it, so it fires even when this
+	# shell dies with the connection.
+	disarm
+	systemd-run --quiet --unit="$UNIT" --on-active="${timeout}s" --timer-property=AccuracySec=1s \
+		/usr/local/sbin/fwall-fw rollback || die "cannot arm the rollback timer, nothing changed"
+	printf 'dir=%s\nssh=%s\n' "$dir" "${SSH_CONNECTION:-}" >"$PENDING"
+	if ! nft -f "$STATE/candidate.nft"; then
+		disarm; rm -f "$PENDING"; die "load failed, the old ruleset is still active"
+	fi
+	log "loaded; rolling back in ${timeout}s unless confirmed"
+	echo "Open a NEW ssh session (this one proves nothing: established flows always pass) and run:"
+	echo "    sudo fwall-fw confirm"
+	;;
+confirm)
+	[ -e "$PENDING" ] || die "nothing to confirm"
+	was=$(sed -n 's/^ssh=//p' "$PENDING") dir=$(sed -n 's/^dir=//p' "$PENDING")
+	if [ "${1:-}" != --force ] && [ -n "$was" ] && [ "$was" = "${SSH_CONNECTION:-}" ]; then
+		die "this is the session that ran apply. Log in again, or use --force"
+	fi
+	disarm
+	[ -e "$PENDING" ] || die "too late, it was already rolled back"
+	mv -f "$STATE/candidate.nft" "$GOOD"
+	if [ "$dir" != /etc ]; then
+		install -m 0644 "$dir/nftables.conf" /etc/nftables.conf
+		rm -f /etc/nftables.d/*.nft
+		install -m 0644 -D -t /etc/nftables.d "$dir"/nftables.d/*.nft
+	fi
+	rm -f "$PENDING"
+	sync
+	log "confirmed and saved"
+	;;
+rollback)
+	rm -f "$PENDING"
+	if [ -s "$GOOD" ] && nft -f "$GOOD"; then
+		log "rolled back to the last confirmed ruleset"
+	elif nft -f "$EMERGENCY"; then
+		log "ERROR: no usable confirmed ruleset, EMERGENCY ruleset loaded"
+	else
+		die "rollback failed, the running ruleset was not changed"
+	fi
+	systemctl stop "$UNIT.timer" 2>/dev/null || true
+	;;
+boot)
+	rm -f "$PENDING"
+	tmp=$(mktemp -p /run); trap 'rm -f "$tmp"' EXIT
+	if flatten /etc >"$tmp" && nft -f "$tmp"; then
+		# A ruleset that booted is not proof that someone could log in, so only
+		# the first one ever becomes "good" without a confirm.
+		[ -s "$GOOD" ] || cp "$tmp" "$GOOD" || true
+		echo ok >/run/fwall-fw.state; log "ruleset loaded"
+	elif [ -s "$GOOD" ] && nft -f "$GOOD"; then
+		echo fallback >/run/fwall-fw.state; log "ERROR: /etc/nftables.conf failed, last confirmed ruleset loaded"
+	elif nft -f "$EMERGENCY"; then
+		echo emergency >/run/fwall-fw.state; log "ERROR: EMERGENCY ruleset loaded"
+	else
+		echo none >/run/fwall-fw.state
+		# Routing without a filter is the one state that is worse than no routing.
+		sysctl -qw net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0
+		die "no ruleset could be loaded, forwarding is off"
+	fi
+	;;
+status)
+	echo "boot state: $(cat /run/fwall-fw.state 2>/dev/null || echo unknown)"
+	if [ -e "$PENDING" ]; then
+		echo "PENDING change, not confirmed:"; systemctl list-timers "$UNIT.timer" --no-pager
+	else echo "no pending change"; fi
+	nft list counters table inet fwall 2>/dev/null | awk '/counter/{n=$2}/packets/{printf "  %-14s %s packets\n",n,$2}'
+	;;
+*) sed -n '2,8p' "$0"; exit 2 ;;
+esac

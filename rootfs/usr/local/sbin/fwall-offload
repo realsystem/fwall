@@ -1,0 +1,15 @@
+#!/bin/bash
+# Turn off offloads that merge or split packets, so that Suricata and conntrack
+# see what was on the wire. Each feature is set alone: one [fixed] feature would
+# make ethtool reject the whole list.
+set -u
+dev=$1
+for f in gro lro tso gso rx-gro-hw rx-udp-gro-forwarding; do
+	ethtool -K "$dev" "$f" off 2>/dev/null || true
+done
+# Largest rings the NIC supports, to absorb bursts.
+max=$(ethtool -g "$dev" 2>/dev/null | awk '/^RX:/{print $2; exit}')
+[[ ${max:-} =~ ^[0-9]+$ ]] && ethtool -G "$dev" rx "$max" tx "$max" 2>/dev/null
+left=$(ethtool -k "$dev" | grep -E '^(generic-receive|large-receive|tcp-segmentation|generic-segmentation)-offload: on')
+if [ -n "$left" ]; then echo "$dev: still on: $left" >&2; exit 1; fi
+echo "$dev: gro lro tso gso are off"

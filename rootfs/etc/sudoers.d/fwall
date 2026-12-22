@@ -1,0 +1,2 @@
+# fwall-fw compares SSH connections to prove that a *new* login still works.
+Defaults env_keep += "SSH_CONNECTION"

@@ -1,0 +1,10 @@
+# PermanentMACAddress, not MACAddress: VLAN sub-interfaces inherit the parent's
+# current MAC, so MACAddress= would also match lan0.10 and fight over the name.
+[Match]
+PermanentMACAddress=<WAN_MAC>
+
+[Link]
+Description=AT&T gateway (IP Passthrough)
+Name=<WAN_IF>
+MACAddressPolicy=none
+WakeOnLan=off

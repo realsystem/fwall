@@ -1,0 +1,32 @@
+# Last resort. Loaded by fwall-fw when both the current and the last-known-good
+# rulesets fail. Self-contained: no includes, no sets, no Suricata.
+# Keeps the internet up and management reachable; everything inbound is dropped.
+destroy table inet fwall
+table inet fwall {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		ct state established,related accept
+		iifname { "mgmt0", "<OOB_IF>", "<MAIN_IF>" } tcp dport 22 accept
+		iifname "<WAN_IF>" udp sport 67 udp dport 68 accept
+		iifname "<WAN_IF>" ip6 saddr fe80::/10 udp dport 546 accept
+		ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, nd-router-advert } accept
+		iifname "<LAN_SFP_IF>.*" udp dport { 53, 67, 123 } accept
+		iifname "<LAN_SFP_IF>.*" tcp dport 53 accept
+		iifname "<LAN_SFP_IF>.*" icmp type echo-request accept
+#@if WG_ENABLE
+		udp dport <WG_PORT> accept
+#@endif
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state established,related accept
+		iifname { "<MAIN_IF>", "<LAB_IF>" } oifname "<WAN_IF>" accept
+		iifname "<MAIN_IF>" oifname { "<LAB_IF>", "<IOT_IF>", "<OOB_IF>" } accept
+		ip saddr <NVR_IP> oifname "<IOT_IF>" accept
+	}
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "<WAN_IF>" masquerade
+	}
+}

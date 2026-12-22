@@ -1,0 +1,14 @@
+#!/bin/bash
+# Manual control of the dynamic ban list.
+#   fwall-ban add IP [TIME]   default 1h, for example 30m, 1d
+#   fwall-ban del IP | list | flush
+set -eu
+fam() { python3 -c 'import ipaddress,sys; print(ipaddress.ip_address(sys.argv[1]).version)' "$1" 2>/dev/null || { echo "not an IP address: $1" >&2; exit 1; }; }
+case ${1:-list} in
+add) v=$(fam "$2"); [[ ${3:-1h} =~ ^[0-9]+[smhd]$ ]] || { echo "bad time" >&2; exit 1; }
+	nft add element inet fwall_dyn "ban$v" "{ $2 timeout ${3:-1h} }" ;;
+del) v=$(fam "$2"); nft delete element inet fwall_dyn "ban$v" "{ $2 }" ;;
+list) nft list set inet fwall_dyn ban4; nft list set inet fwall_dyn ban6 ;;
+flush) nft flush set inet fwall_dyn ban4; nft flush set inet fwall_dyn ban6 ;;
+*) sed -n '2,4p' "$0"; exit 2 ;;
+esac

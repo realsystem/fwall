@@ -1,0 +1,14 @@
+[Match]
+Name=<IOT_IF>
+
+[Network]
+Address=<IOT_GW_CIDR>
+# Keep the address without link, so DNS, DHCP and SSH stay bound while the
+# switch reboots.
+ConfigureWithoutCarrier=yes
+IgnoreCarrierLoss=yes
+LLMNR=no
+MulticastDNS=no
+# IPv4 only by design: AT&T delegates a single /64 and Main uses it.
+LinkLocalAddressing=no
+IPv6AcceptRA=no

@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""render.py must accept the example and reject dangerous values."""
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+root = pathlib.Path(__file__).resolve().parent.parent
+base = (root / "config.env.example").read_text()
+
+
+def run(**kw):
+    text = base
+    for k, v in kw.items():
+        text = "\n".join(f"{k}={v}" if x.startswith(k + "=") else x for x in text.splitlines())
+    with tempfile.TemporaryDirectory() as d:
+        c = pathlib.Path(d) / "c.env"
+        c.write_text(text)
+        r = subprocess.run([sys.executable, root / "render.py", c, d + "/out"], capture_output=True, text=True)
+        rendered = {str(p.relative_to(d + "/out/rootfs")): p.read_text()
+                    for p in pathlib.Path(d).glob("out/rootfs/**/*") if p.is_file()}
+        return r.returncode, r.stderr.strip(), rendered
+
+
+bad = 0
+
+
+def check(name, ok, info=""):
+    global bad
+    bad += not ok
+    print("ok  " if ok else "FAIL", name, "" if ok else info)
+
+
+rc, err, files = run()
+check("example renders", rc == 0, err)
+check("no mgmt port by default", "etc/systemd/network/10-mgmt.link" not in files)
+check("single queue has no range", "to 0\n" in run(SURICATA_CPUS="2")[2]["etc/nftables.d/50-ips.nft"])
+off = run(WG_ENABLE="no")[2]
+check("WireGuard off closes its port", "51820" not in off["etc/nftables.d/30-input.nft"])
+check("WireGuard off drops wg0 files", not any("wg0" in f for f in off))
+for name, kw in {
+    "overlapping VLANs": {"LAB_GW_CIDR": "10.10.10.1/24", "LAB_POOL": "10.10.10.100-10.10.10.200"},
+    "VLAN on the AT&T subnet": {"MAIN_GW_CIDR": "192.168.1.1/24", "MAIN_POOL": "192.168.1.100-192.168.1.200"},
+    "pool outside subnet": {"IOT_POOL": "10.10.31.100-10.10.31.200"},
+    "pool containing the router": {"IOT_POOL": "10.10.30.1-10.10.30.200"},
+    "admin outside Main": {"ADMIN_IPS": "10.10.20.5"},
+    "same MAC twice": {"LAN_MAC": "02:00:00:00:00:01"},
+    "public VLAN": {"MAIN_GW_CIDR": "8.8.8.1/24", "MAIN_POOL": "8.8.8.100-8.8.8.200"},
+    "duplicate VLAN id": {"LAB_VLAN": "10"},
+    "shell characters": {"WEBHOOK_URL": "http://x/`id`"},
+    "empty value": {"NVR_IP": ""},
+}.items():
+    rc, err, _ = run(**kw)
+    check("rejects " + name, rc != 0 and "Traceback" not in err, err or "accepted")
+sys.exit(bad > 0)

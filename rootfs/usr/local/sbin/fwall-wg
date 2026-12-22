@@ -1,0 +1,49 @@
+#!/bin/bash
+# WireGuard peers.
+#   fwall-wg add NAME TUNNEL_IP ENDPOINT   prints the client config once
+#   fwall-wg del NAME | list
+# ENDPOINT is your public address or a dynamic-DNS name.
+set -euo pipefail
+. /etc/fwall/fwall.env
+DIR=/etc/systemd/network/50-wg0.netdev.d
+[ "$(id -u)" = 0 ] || { echo "must run as root" >&2; exit 1; }
+[[ ${2:-x} =~ ^[a-z0-9-]+$ ]] || { echo "NAME: lower-case letters, digits and dashes" >&2; exit 1; }
+case ${1:-list} in
+add)
+	[ $# -eq 4 ] || { sed -n '2,5p' "$0"; exit 2; }
+	name=$2 ip=$3 endpoint=$4 f=$DIR/$2.conf
+	[ -e "$f" ] && { echo "$name exists" >&2; exit 1; }
+	python3 - "$ip" "$WG_NET" <<'P' || { echo "$ip is not in $WG_NET" >&2; exit 1; }
+import ipaddress, sys
+sys.exit(ipaddress.ip_address(sys.argv[1]) not in ipaddress.ip_network(sys.argv[2]))
+P
+	grep -rqsF "AllowedIPs=$ip/32" "$DIR" && { echo "$ip is taken" >&2; exit 1; }
+	umask 027; mkdir -p "$DIR"; chgrp systemd-network "$DIR"
+	priv=$(wg genkey) pub=$(wg pubkey <<<"$priv") psk=$(wg genpsk)
+	printf '# %s\n[WireGuardPeer]\nPublicKey=%s\nPresharedKey=%s\nAllowedIPs=%s/32\n' "$name" "$pub" "$psk" "$ip" >"$f"
+	chgrp systemd-network "$f"
+	# Live as well: networkd only reads peers when it creates the interface.
+	ip link show wg0 >/dev/null 2>&1 && wg set wg0 peer "$pub" preshared-key <(echo "$psk") allowed-ips "$ip/32"
+	cat <<C
+# --- client config for $name. The private key is not stored on the router. ---
+[Interface]
+PrivateKey = $priv
+Address = $ip/32
+DNS = $WG_DNS
+
+[Peer]
+PublicKey = $(wg pubkey </etc/wireguard/wg0.key)
+PresharedKey = $psk
+Endpoint = $endpoint:$WG_PORT
+# Internal networks only. Use 0.0.0.0/0 to send everything through home.
+AllowedIPs = $WG_ALLOWED
+PersistentKeepalive = 25
+C
+	;;
+del)
+	f=$DIR/$2.conf; [ -e "$f" ] || { echo "no such peer" >&2; exit 1; }
+	pub=$(sed -n 's/^PublicKey=//p' "$f"); rm "$f"
+	wg set wg0 peer "$pub" remove; echo "removed $2" ;;
+list) wg show wg0; grep -Hs AllowedIPs "$DIR"/*.conf || echo "no peers" ;;
+*) sed -n '2,5p' "$0"; exit 2 ;;
+esac

@@ -1,0 +1,105 @@
+# Architecture
+
+## Why NFQUEUE and not AF_PACKET
+
+Suricata can sit inline in two ways.
+
+**AF_PACKET inline** copies packets between a *pair* of interfaces in user space, like a
+transparent bridge. It takes them at layer 2, before the kernel routes, filters or translates them.
+That is the wrong place on this router:
+
+- The router has one trunk with four VLANs plus a WAN. There is no pair of ports to bridge.
+- Bridging `wan0` to `lan0` would bypass routing, NAT and nftables.
+- Taps on both sides would see each flow twice, once before and once after NAT. On `wan0` every
+  client looks like the public address, so an alert cannot name the infected machine.
+- It fails closed. When Suricata stops, the copy stops, and so does the internet.
+
+**NFQUEUE** is a verdict step inside netfilter. The kernel routes and filters as usual and asks
+Suricata only about packets that the firewall has already accepted:
+
+```
+prerouting ─ ban/feed sets ─ conntrack ─ de-NAT ─ routing
+                                                    │
+forward, priority 0     zone policy: drop ──────────┤──▶ gone, no Suricata CPU spent
+                                                    │ accept
+forward, priority 10    queue flags bypass ─────────┤──▶ Suricata ──▶ accept / drop / accept+mark
+forward, priority 20    save mark to conntrack ─────┤
+postrouting             masquerade ─────────────────▶
+```
+
+- Suricata sees internal client addresses in both directions, because `forward` runs after de-NAT
+  and before masquerade.
+- With `bypass`, no listener means "accept".
+- The cost is a kernel to user-space round trip per packet. **Bypass** pays for that: after the TLS
+  handshake, or after 1 MiB of a stream, Suricata marks the flow and the kernel stops queueing it.
+  In the VM test a 60 MB download took about 1,000 queued and 45,000 bypassed packets.
+
+### What gets inspected
+
+- Everything that crosses the WAN, and everything to or from IoT, OOB and VPN.
+- Client DNS. Clients ask Unbound on the router, so their queries reach the `input` hook and never
+  `forward`. The `ips_dns_*` chains queue them; otherwise every DNS rule would be blind.
+- Not Main↔Lab, by default. Inspecting a 10GbE NAS path would use every core. Set
+  `IPS_EAST_WEST=yes` if you want it.
+- Not traffic inside one VLAN. The switch handles it, and it never reaches the router.
+
+### Fail-open is a choice
+
+A home router should keep working when its IPS does not. The price is that traffic is uninspected
+during an outage, and that someone who can overload Suricata can get past it. nftables is never
+fail-open. Three Suricata defaults would break this and are overridden: `exception-policy` and
+`stream.midstream-policy` (both drop flows in IPS mode) and `stream.drop-invalid`.
+
+## Offloads
+
+GRO, LRO, TSO and GSO are off on `wan0` and `lan0`. LRO must be off on any router. For the others,
+the kernel splits merged packets before NFQUEUE hands them over, so turning them off is about
+exact packet visibility and predictable conntrack behavior more than about correctness.
+It costs CPU: at multi-gig speeds this is the first setting to measure. To try GRO, remove `gro`
+from `/usr/local/sbin/fwall-offload` and compare softirq load and `nfqueue_kernel_dropped_total`.
+
+## Sizing
+
+Nothing here was benchmarked on real hardware. Expect routing alone to reach multi-gig on an
+i5-T or N305, and expect *uncached, un-bypassed* inspection to be far slower. The speed of a single
+flow is limited by one core. Watch the "queue drops" alert after cutover. If it fires, in this order:
+add cores to `SURICATA_CPUS`, disable rule categories you do not need, then lower
+`stream.reassembly.depth`.
+
+| | i5-T (6+ P-cores) | N305 (8 E-cores) | N150 (4 E-cores) |
+|---|---|---|---|
+| `SURICATA_CPUS` | `1,2,3,4` | `1,2,3,4,5` | `1,2,3` |
+
+Core 0 stays free for management threads. On CPUs with Hyper-Threading use one logical CPU per
+physical core: `lscpu -e=CPU,CORE`.
+
+Memory ceilings: Suricata 8 GB (hard cap, about 4 GB from its own limits), conntrack about 330 MB,
+Unbound about 700 MB with a full cache, Vector 512 MB.
+
+## IPv6
+
+The AT&T gateway receives a /60 but delegates single /64s, one per request. `systemd-networkd` makes
+one request per interface, so one VLAN can have IPv6, and that is Main. The other VLANs are IPv4
+only, which also keeps IoT simpler to contain. Several /64s would need another DHCPv6 client (for
+example `dhcpcd` with several `ia_pd` lines) running beside networkd.
+
+AT&T Fiber is plain 1500-byte Ethernet without PPPoE. MSS clamping is on because of WireGuard.
+
+## Threat feeds: what changed
+
+- **SSLBL IP rules** were discontinued in January 2025 and the certificate rules stopped updating in
+  June 2025, so they are not used.
+- **Feodo Tracker** still exists but held five addresses when this was written. It is loaded, at no cost.
+- **Spamhaus DROP** (IPv4 and IPv6) does the useful work in the nftables feed sets, before conntrack.
+- **ET Open** contains the botnet C2, compromised-host and DShield lists as Suricata rules.
+
+## Software choices
+
+- **Suricata 8 from the OISF PPA.** Suricata 7 is end of life. Ubuntu 26.04 ships 8.0.3 in
+  *universe*, which had no update when this was written, although 8.0.7 fixed many security
+  issues. The PPA is pinned so it can supply only Suricata packages.
+- **Vector** instead of Promtail, which reached end of life in March 2026.
+- **`fwall-metrics`** instead of `suricata_exporter`, which has no Ubuntu package.
+- **`fwall-responder`** instead of CrowdSec. Ubuntu packages CrowdSec 1.4.6, which is years old,
+  and nothing on this router faces the internet for CrowdSec to watch.
+- **No flowtable offload.** It would skip the `forward` hook, and Suricata with it.

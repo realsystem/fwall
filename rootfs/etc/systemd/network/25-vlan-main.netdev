@@ -1,0 +1,6 @@
+[NetDev]
+Name=<MAIN_IF>
+Kind=vlan
+
+[VLAN]
+Id=<MAIN_VLAN>

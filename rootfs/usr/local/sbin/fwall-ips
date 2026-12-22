@@ -1,0 +1,86 @@
+#!/bin/bash
+# Suricata rule management.
+#   fwall-ips mode ids|ips   alert only, or drop what drop-ips.conf selects
+#   fwall-ips update         download rules, test, reload without restart
+#   fwall-ips report [HOURS] what fired, and what IPS mode would have dropped
+#   fwall-ips test           prove that traffic flows with Suricata stopped
+#   fwall-ips status
+set -uo pipefail
+UPD=/etc/suricata/update
+RULES=/var/lib/suricata/rules/suricata.rules
+log() { echo "fwall-ips: $*"; logger -t fwall-ips -- "$*" 2>/dev/null || true; }
+die() { log "ERROR: $*"; exit 1; }
+[ "$(id -u)" = 0 ] || die "must run as root"
+mode() { case $(readlink "$UPD/drop.conf" 2>/dev/null) in *drop-ips.conf) echo ips ;; *) echo ids ;; esac; }
+
+update() {
+	local bak; bak=$(mktemp -p /var/lib/suricata)
+	[ -f "$RULES" ] && cp "$RULES" "$bak"
+	# suricata-update keeps the last download when a source is unreachable.
+	# Its own test and reload are off: we test, and can put the old file back.
+	if ! suricata-update "$@" --no-test --no-reload; then
+		rm -f "$bak"; log "ERROR: suricata-update failed, old rules stay active"; return 1
+	fi
+	if ! suricata -T -c /etc/suricata/suricata.yaml -l /tmp >/run/fwall-rules-test.log 2>&1; then
+		[ -s "$bak" ] && cat "$bak" >"$RULES"
+		rm -f "$bak"
+		log "ERROR: new rules failed the test (see /run/fwall-rules-test.log), old rules restored"
+		return 1
+	fi
+	rm -f "$bak"; chmod 0644 "$RULES"
+	if systemctl is-active -q suricata; then
+		systemctl reload suricata || { log "reload failed, restarting (fail-open)"; systemctl restart suricata; }
+	fi
+	log "rules active: $(grep -c '^alert' "$RULES") alert, $(grep -c '^drop' "$RULES") drop, mode $(mode)"
+}
+
+case ${1:-status} in
+mode)
+	case ${2:-} in ids | ips) ;; *) die "usage: fwall-ips mode ids|ips" ;; esac
+	old=$(readlink "$UPD/drop.conf" || echo drop-ids.conf)
+	ln -sfn "drop-$2.conf" "$UPD/drop.conf"
+	# Offline: only re-apply the drop list to rules that are already here.
+	# If nothing was ever downloaded there is no cache, so try a normal update.
+	if ! update --offline && ! update; then ln -sfn "$old" "$UPD/drop.conf"; die "mode not changed"; fi
+	;;
+update) shift; update "$@" ;;
+report)
+	hours=${2:-168}; [[ $hours =~ ^[0-9]+$ ]] || die "hours must be a number"
+	since=$(date -u -d "-$hours hours" +%Y-%m-%dT%H:%M:%S)
+	# Build the IPS version of the rules in a scratch directory to learn which
+	# sids it would drop.
+	out=$(mktemp -d) || exit 1; trap 'rm -rf "$out"' EXIT
+	suricata-update --offline --no-test --no-reload --quiet -o "$out" --drop-conf "$UPD/drop-ips.conf" >/dev/null 2>&1
+	grep '^drop' "$out/suricata.rules" 2>/dev/null | grep -o 'sid:[0-9]*' | cut -d: -f2 | sort >"$out/drops"
+	echo "Alerts in the last $hours h (WOULD-DROP = blocked in IPS mode):"
+	for f in /var/log/suricata/eve.json*; do [ -f "$f" ] || continue
+		case $f in *.gz) zcat "$f" ;; *) cat "$f" ;; esac
+	done | jq -rR --arg s "$since" 'fromjson? | select(.event_type=="alert" and .timestamp>=$s)
+		| "\(.alert.signature_id)\t\(.src_ip) -> \(.dest_ip)\t\(.alert.signature)"' |
+		awk -F'\t' -v d="$out/drops" 'BEGIN{while((getline l<d)>0)drop[l]=1}
+			{n[$1]++; m[$1]=$3; ex[$1]=$2}
+			END{for(s in n)printf "%7d  %-10s  %-9s  %s  (e.g. %s)\n",n[s],(s in drop)?"WOULD-DROP":"alert",s,m[s],ex[s]}' |
+		sort -k2,2r -k1,1nr
+	;;
+test)
+	. /etc/fwall/fwall.env
+	probe() { ping -c 3 -W 2 -I "$WAN_IF" 1.1.1.1 >/dev/null 2>&1; }
+	echo "Run a long download from a LAN client now. Suricata stops for 20 seconds."
+	probe || die "WAN is not up, test aborted"
+	trap 'systemctl start suricata' EXIT
+	systemctl stop suricata
+	before=$(nft -j list counter inet fwall ips_queued | jq '.nftables[1].counter.packets')
+	sleep 20
+	after=$(nft -j list counter inet fwall ips_queued | jq '.nftables[1].counter.packets')
+	[ -s /proc/net/netfilter/nfnetlink_queue ] && die "something still holds a queue"
+	echo "$((after - before)) packets passed the queue rule with no listener. If the download kept going, fail-open works."
+	;;
+status)
+	echo "mode: $(mode)"
+	echo "service: $(systemctl is-active suricata)"
+	[ -f "$RULES" ] && echo "rules: $(grep -c '^alert' "$RULES") alert, $(grep -c '^drop' "$RULES") drop, updated $(date -r "$RULES" '+%F %H:%M')"
+	echo "queues (number, waiting, dropped-full, dropped-user):"
+	awk '{print "  "$1, $3, $6, $7}' /proc/net/netfilter/nfnetlink_queue 2>/dev/null
+	;;
+*) sed -n '2,7p' "$0"; exit 2 ;;
+esac

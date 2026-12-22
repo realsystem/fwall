@@ -1,0 +1,9 @@
+#@if MGMT_MAC
+[Match]
+PermanentMACAddress=<MGMT_MAC>
+
+[Link]
+Description=Emergency management port
+Name=mgmt0
+MACAddressPolicy=none
+#@endif

@@ -1,0 +1,285 @@
+%YAML 1.1
+---
+# Suricata 8, inline through NFQUEUE. Sized for 16 GB RAM.
+# Check with: suricata -T -c /etc/suricata/suricata.yaml
+suricata-version: "8.0"
+
+vars:
+  address-groups:
+    HOME_NET: "[<HOME_NETS_YAML>]"
+    # "any" would let internal hosts match as attackers. Lateral movement rules
+    # that need HOME->HOME use $HOME_NET on both sides.
+    EXTERNAL_NET: "!$HOME_NET"
+    HTTP_SERVERS: "$HOME_NET"
+    SMTP_SERVERS: "$HOME_NET"
+    SQL_SERVERS: "$HOME_NET"
+    DNS_SERVERS: "$HOME_NET"
+    TELNET_SERVERS: "$HOME_NET"
+    AIM_SERVERS: "$EXTERNAL_NET"
+    DC_SERVERS: "$HOME_NET"
+    DNP3_SERVER: "$HOME_NET"
+    DNP3_CLIENT: "$HOME_NET"
+    MODBUS_CLIENT: "$HOME_NET"
+    MODBUS_SERVER: "$HOME_NET"
+    ENIP_CLIENT: "$HOME_NET"
+    ENIP_SERVER: "$HOME_NET"
+  port-groups:
+    HTTP_PORTS: "80"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS: 1521
+    SSH_PORTS: 22
+    DNP3_PORTS: 20000
+    MODBUS_PORTS: 502
+    FILE_DATA_PORTS: "[$HTTP_PORTS,110,143]"
+    FTP_PORTS: 21
+    GENEVE_PORTS: 6081
+    VXLAN_PORTS: 4789
+    TEREDO_PORTS: 3544
+    SIP_PORTS: "[5060, 5061]"
+
+default-log-dir: /var/log/suricata/
+
+stats:
+  enabled: yes
+  interval: 30
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      # Rotated by size in /etc/fwall/logrotate.conf.
+      community-id: true
+      community-id-seed: 0
+      types:
+        - alert:
+            # Rule metadata carries the confidence level that fwall-responder needs.
+            metadata: yes
+            tagged-packets: no
+        # Packets dropped by a rule.
+        - drop:
+            alerts: yes
+            flows: start
+        - anomaly:
+            enabled: yes
+            types:
+              decode: no
+              stream: no
+              applayer: yes
+        - dns:
+            enabled: yes
+            requests: yes
+            responses: yes
+        - tls:
+            extended: yes
+        - http:
+            extended: yes
+        - quic
+        - ssh
+        - rdp
+        - smb
+        - flow
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+
+unix-command:
+  enabled: yes
+  filename: /run/suricata/suricata-command.socket
+
+app-layer:
+  # A parser error must not kill a legitimate connection.
+  error-policy: ignore
+  protocols:
+    telnet: { enabled: yes }
+    rfb: { enabled: yes, detection-ports: { dp: "5900,5901" } }
+    mqtt: { enabled: yes }
+    krb5: { enabled: yes }
+    bittorrent-dht: { enabled: yes }
+    snmp: { enabled: yes }
+    ike: { enabled: yes }
+    tls:
+      enabled: yes
+      detection-ports: { dp: 443 }
+      ja3-fingerprints: auto
+      ja4-fingerprints: auto
+      # After the handshake the payload is unreadable. "bypass" hands the rest of
+      # the flow back to the kernel, which is what makes multi-gig possible.
+      encryption-handling: bypass
+    pgsql: { enabled: yes, stream-depth: 0 }
+    dcerpc: { enabled: yes }
+    ftp: { enabled: yes }
+    websocket: { enabled: yes }
+    rdp: { enabled: yes }
+    ssh: { enabled: yes }
+    doh2: { enabled: yes }
+    http2: { enabled: yes }
+    smtp:
+      enabled: yes
+      mime: { decode-mime: yes, decode-base64: yes, decode-quoted-printable: yes, header-value-depth: 2000, extract-urls: yes, body-md5: no }
+      inspected-tracker: { content-limit: 100000, content-inspect-min-size: 32768, content-inspect-window: 4096 }
+    imap: { enabled: detection-only }
+    pop3: { enabled: yes, detection-ports: { dp: 110 }, stream-depth: 0 }
+    smb: { enabled: yes, detection-ports: { dp: "139,445" } }
+    nfs: { enabled: yes }
+    tftp: { enabled: yes }
+    dns:
+      tcp: { enabled: yes, detection-ports: { dp: 53 } }
+      udp: { enabled: yes, detection-ports: { dp: 53 } }
+    http:
+      enabled: yes
+      libhtp:
+        default-config:
+          personality: IDS
+          request-body-limit: 100 KiB
+          response-body-limit: 100 KiB
+          request-body-minimal-inspect-size: 32 KiB
+          request-body-inspect-window: 4 KiB
+          response-body-minimal-inspect-size: 40 KiB
+          response-body-inspect-window: 16 KiB
+          response-body-decompress-layer-limit: 2
+          http-body-inline: auto
+          double-decode-path: no
+          double-decode-query: no
+        server-config:
+    modbus: { enabled: no }
+    dnp3: { enabled: no }
+    enip: { enabled: no }
+    ntp: { enabled: yes }
+    quic: { enabled: yes }
+    dhcp: { enabled: yes }
+    sip: { enabled: yes }
+    ldap:
+      tcp: { enabled: yes, detection-ports: { dp: "389,3268" } }
+      udp: { enabled: yes, detection-ports: { dp: "389,3268" } }
+    mdns: { enabled: yes }
+
+asn1-max-frames: 256
+
+security:
+  limit-noproc: true
+  landlock: { enabled: no }
+  lua: { allow-rules: false }
+
+coredump: { max-dump: 0 }
+host-mode: router
+
+# Work in flight across all workers. Each slot costs about 2 KB plus headers.
+max-pending-packets: 8192
+runmode: workers
+
+# --- Fail-open ------------------------------------------------------------------
+# In IPS mode Suricata 7+ defaults to "auto", which DROPS flows on memcap
+# exhaustion, parser errors and mid-stream pickup. After a Suricata restart that
+# would cut every open connection. "ignore" passes the traffic; only an explicit
+# drop rule may block.
+exception-policy: ignore
+
+engine-analysis: { rules-fast-pattern: no, rules: no }
+pcre: { match-limit: 3500, match-limit-recursion: 1500 }
+
+host-os-policy:
+  linux: [0.0.0.0/0, "::/0"]
+
+defrag:
+  memcap: 128 MiB
+  hash-size: 65536
+  trackers: 65535
+  max-frags: 65535
+  prealloc: yes
+  timeout: 30
+
+# --- Memory: 512M flow + 512M stream + 2G reassembly + 128M defrag + about 1G for
+# rules, so about 4 GB in the worst case. The systemd unit caps the process at 8 GB.
+flow:
+  memcap: 512 MiB
+  hash-size: 262144
+  prealloc: 50000
+  emergency-recovery: 30
+
+vlan:
+  use-for-tracking: true
+livedev:
+  use-for-tracking: true
+
+flow-timeouts:
+  default: { new: 30, established: 300, closed: 0, bypassed: 100, emergency-new: 10, emergency-established: 100, emergency-closed: 0, emergency-bypassed: 50 }
+  tcp: { new: 60, established: 1800, closed: 60, bypassed: 100, emergency-new: 5, emergency-established: 100, emergency-closed: 10, emergency-bypassed: 50 }
+  udp: { new: 30, established: 300, bypassed: 100, emergency-new: 10, emergency-established: 100, emergency-bypassed: 50 }
+  icmp: { new: 30, established: 300, bypassed: 100, emergency-new: 10, emergency-established: 100, emergency-bypassed: 50 }
+
+stream:
+  memcap: 512 MiB
+  checksum-validation: yes
+  inline: auto
+  # Do not adopt flows that started before Suricata did. They pass uninspected.
+  midstream: false
+  midstream-policy: ignore
+  # Default is yes in IPS mode: it silently drops packets Suricata thinks are out
+  # of state. conntrack already does that job, with a counter.
+  drop-invalid: no
+  # Beyond the reassembly depth, tell the kernel to stop queueing the flow.
+  bypass: yes
+  prealloc-sessions: 8192
+  reassembly:
+    memcap: 2 GiB
+    memcap-policy: ignore
+    depth: 1 MiB
+    toserver-chunk-size: 2560
+    toclient-chunk-size: 2560
+    randomize-chunk-size: yes
+
+host: { hash-size: 4096, prealloc: 1000, memcap: 64 MiB }
+
+decoder:
+  teredo: { enabled: true, ports: $TEREDO_PORTS }
+  vxlan: { enabled: true, ports: $VXLAN_PORTS }
+  geneve: { enabled: true, ports: $GENEVE_PORTS }
+
+detect:
+  profile: medium
+  sgh-mpm-context: auto
+  inspection-recursion-limit: 3000
+  # Bind queues at once instead of after rule loading. Packets pass meanwhile.
+  delayed-detect: no
+  prefilter: { default: mpm }
+  grouping:
+  profiling:
+    grouping: { dump-to-disk: false, include-rules: false, include-mpm-stats: false }
+
+# Hyperscan when the CPU has SSSE3, which i5-T and N-series parts do.
+mpm-algo: auto
+spm-algo: auto
+
+threading:
+  set-cpu-affinity: yes
+  cpu-affinity:
+    management-cpu-set:
+      cpu: [ 0 ]
+    # One worker per NFQUEUE, each pinned to its own physical core.
+    worker-cpu-set:
+      cpu: [ <SURICATA_CPU_LIST> ]
+      mode: exclusive
+      prio:
+        default: high
+  detect-thread-ratio: 1.0
+
+nfq:
+  mode: accept
+  # Must match "define BYPASS" in nftables.d/00-defines.nft (0x10000).
+  bypass-mark: 65536
+  bypass-mask: 65536
+  batchcount: 20
+  # Queue full: the kernel accepts the packet instead of dropping it.
+  fail-open: yes
+
+default-rule-path: /var/lib/suricata/rules
+rule-files:
+  - suricata.rules
+
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+threshold-file: /etc/suricata/threshold.config

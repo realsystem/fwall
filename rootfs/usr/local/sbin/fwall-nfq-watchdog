@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+"""Third fail-open layer: detect a Suricata that is alive but gives no verdicts.
+
+The kernel's "bypass" flag works only when nobody listens. A deadlocked listener
+would hold packets until its queue overflows. For each queue the kernel exports
+how many packets wait and the last packet number. If packets wait and none left
+the queue for STUCK seconds, kill the process so the kernel bypasses it.
+"""
+import os
+import signal
+import sys
+import time
+
+sys.path.insert(0, "/usr/local/lib/fwall")
+from fwall_common import log, notify, run  # noqa: E402
+
+PROC = "/proc/net/netfilter/nfnetlink_queue"
+INTERVAL, STUCK = 1, 4
+
+
+def read():
+    out = {}
+    try:
+        for line in open(PROC):
+            p = line.split()
+            waiting, seq = int(p[2]), int(p[7])
+            out[p[0]] = (waiting, seq)
+    except (OSError, IndexError, ValueError):
+        pass
+    return out
+
+
+def main():
+    prev, since = {}, {}
+    log("fwall-nfq-watchdog", "started")
+    while True:
+        cur = read()
+        now = time.monotonic()
+        for q, (waiting, seq) in cur.items():
+            pw, ps = prev.get(q, (0, seq))
+            # packets that left = packets that arrived - growth of the backlog
+            left = (seq - ps) - (waiting - pw)
+            if waiting > 0 and pw > 0 and left <= 0:
+                since.setdefault(q, now)
+            else:
+                since.pop(q, None)
+        since = {q: t for q, t in since.items() if q in cur}
+        if any(now - t >= STUCK for t in since.values()):
+            pid = run("systemctl", "show", "-p", "MainPID", "--value", "suricata").stdout.strip()
+            if pid.isdigit() and int(pid) > 1:
+                os.kill(int(pid), signal.SIGKILL)
+            notify("critical", "Suricata hung and was killed",
+                   "Traffic flows uninspected until it has restarted.")
+            since.clear()
+            cur = {}
+            time.sleep(5)
+        prev = cur
+        time.sleep(INTERVAL)
+
+
+if __name__ == "__main__":
+    main()

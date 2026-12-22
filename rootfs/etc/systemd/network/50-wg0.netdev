@@ -1,0 +1,11 @@
+#@if WG_ENABLE
+# Peers are drop-ins in 50-wg0.netdev.d/, managed by fwall-wg.
+[NetDev]
+Name=wg0
+Kind=wireguard
+MTUBytes=1420
+
+[WireGuard]
+ListenPort=<WG_PORT>
+PrivateKeyFile=/etc/wireguard/wg0.key
+#@endif

@@ -1,0 +1,32 @@
+define WAN  = "<WAN_IF>"
+define MAIN = "<MAIN_IF>"
+define LAB  = "<LAB_IF>"
+define IOT  = "<IOT_IF>"
+define OOB  = "<OOB_IF>"
+define MGMT = "mgmt0"
+define WG   = "wg0"
+define TS   = "tailscale0"
+
+define MAIN_NET = <MAIN_NET>
+define LAB_NET  = <LAB_NET>
+define IOT_NET  = <IOT_NET>
+define OOB_NET  = <OOB_NET>
+define WG_NET   = <WG_NET>
+define INTERNAL_NETS = { <HOME_NETS> }
+
+define ADMINS     = { <ADMIN_SET> }
+define WG_ADMINS  = { <WG_ADMIN_SET> }
+define NVR        = <NVR_IP>
+define SIEM       = <SIEM_SERVER_IP>
+define PROMETHEUS = <PROMETHEUS_IP>
+define ATT_GW     = <ATT_GW_IP>
+
+# Never valid as a source or destination on the public side.
+define BOGONS4 = {
+	0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+	172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16,
+	198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 240.0.0.0/4
+}
+
+# Set by Suricata on flows it no longer needs to see.
+define BYPASS = 0x10000

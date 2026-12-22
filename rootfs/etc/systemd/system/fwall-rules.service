@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh Suricata rules
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fwall-ips update
+EnvironmentFile=/etc/fwall/fwall.env

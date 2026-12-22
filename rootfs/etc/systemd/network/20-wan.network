@@ -1,0 +1,43 @@
+[Match]
+Name=<WAN_IF>
+
+[Link]
+# Boot must finish, and the LAN must work, with the fiber unplugged.
+RequiredForOnline=no
+
+[Network]
+Description=WAN
+DHCP=yes
+IPv6AcceptRA=yes
+LinkLocalAddressing=ipv6
+LLMNR=no
+MulticastDNS=no
+LLDP=no
+EmitLLDP=no
+# Hold the public address if networkd restarts or the lease server is slow.
+KeepConfiguration=dynamic
+
+[DHCPv4]
+# The AT&T gateway matches the passthrough device by MAC (DHCPS-fixed).
+ClientIdentifier=mac
+UseDNS=no
+UseNTP=no
+UseHostname=no
+UseDomains=no
+SendHostname=no
+SendRelease=no
+RouteMetric=100
+
+[DHCPv6]
+# The AT&T gateway delegates one /64 per request, never the whole /60.
+# networkd makes one request, so exactly one VLAN (Main) can have IPv6.
+PrefixDelegationHint=::/64
+# Ask even if the gateway's RA does not set the "managed" flags.
+WithoutRA=solicit
+UseDNS=no
+UseNTP=no
+UseHostname=no
+
+[IPv6AcceptRA]
+UseDNS=no
+UseDomains=no

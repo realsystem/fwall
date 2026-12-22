@@ -1,0 +1,48 @@
+# Ban and feed sets live in their own table, which reloads do not destroy:
+# "add" is a no-op when the object exists, and only the chains are rebuilt.
+#   ban4/ban6    timed bans added by fwall-responder or `fwall-ban`
+#   feed4/feed6  networks loaded by fwall-blocklist
+add table inet fwall_dyn
+add set inet fwall_dyn ban4 { type ipv4_addr; flags timeout; size 65536; }
+add set inet fwall_dyn ban6 { type ipv6_addr; flags timeout; size 65536; }
+add set inet fwall_dyn feed4 { type ipv4_addr; flags interval; auto-merge; }
+add set inet fwall_dyn feed6 { type ipv6_addr; flags interval; auto-merge; }
+add counter inet fwall_dyn drop_ban
+add counter inet fwall_dyn drop_feed
+add chain inet fwall_dyn pre { type filter hook prerouting priority raw - 10; policy accept; }
+add chain inet fwall_dyn out { type filter hook output priority raw - 10; policy accept; }
+add chain inet fwall_dyn ban
+add chain inet fwall_dyn feed
+flush chain inet fwall_dyn pre
+flush chain inet fwall_dyn out
+flush chain inet fwall_dyn ban
+flush chain inet fwall_dyn feed
+table inet fwall_dyn {
+	# Runs before conntrack, so a ban also stops established flows.
+	chain pre {
+		iifname $WAN ip saddr @ban4 goto ban
+		iifname $WAN ip6 saddr @ban6 goto ban
+		iifname $WAN ip saddr @feed4 goto feed
+		iifname $WAN ip6 saddr @feed6 goto feed
+		iifname != $WAN ip daddr @ban4 goto ban
+		iifname != $WAN ip6 daddr @ban6 goto ban
+		iifname != $WAN ip daddr @feed4 goto feed
+		iifname != $WAN ip6 daddr @feed6 goto feed
+	}
+	chain out {
+		ip daddr @ban4 goto ban
+		ip6 daddr @ban6 goto ban
+		ip daddr @feed4 goto feed
+		ip6 daddr @feed6 goto feed
+	}
+	chain ban {
+		counter name drop_ban
+		limit rate 5/second burst 10 packets log prefix "NFT_DROP_BAN " level info
+		drop
+	}
+	chain feed {
+		counter name drop_feed
+		limit rate 5/second burst 10 packets log prefix "NFT_DROP_FEED " level info
+		drop
+	}
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Size-based rotation of Suricata logs
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

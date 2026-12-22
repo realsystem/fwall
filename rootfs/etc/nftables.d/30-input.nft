@@ -1,0 +1,91 @@
+# Traffic addressed to the router itself.
+table inet fwall {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		ct state established,related accept
+
+		# ANTI-LOCKOUT: evaluated before anything that could go wrong.
+		# fwall-fw refuses to load a ruleset without this line.
+		iifname { $MGMT, $OOB } tcp dport 22 accept
+
+		ct state invalid counter name drop_invalid drop
+
+		# IPv6 does not work without neighbour discovery and router messages.
+		# Hop limit 255 proves the packet came from this link.
+		ip6 hoplimit 255 icmpv6 type {
+			nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, nd-router-advert
+		} accept
+		icmpv6 type { mld-listener-query, mld-listener-report, mld2-listener-report } ip6 saddr fe80::/10 accept
+
+		iifname vmap {
+			$WAN  : goto in_wan,
+			$MAIN : goto in_main,
+			$LAB  : goto in_lab,
+			$IOT  : goto in_iot,
+			$OOB  : goto in_oob,
+			$WG   : goto in_wg,
+			$TS   : goto in_ts
+		}
+		goto log_other
+	}
+
+	chain in_wan {
+		udp sport 67 udp dport 68 accept
+		ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+#@if WG_ENABLE
+		# WireGuard stays silent to anyone without a valid key. The limit only
+		# bounds new conntrack entries.
+		udp dport <WG_PORT> ct state new limit rate 50/second burst 100 packets accept
+#@endif
+		# Gateway broadcast chatter: drop without logging.
+		meta pkttype { broadcast, multicast } drop
+		goto log_wan
+	}
+
+	# DNS, NTP, DHCP and ping, for every internal zone.
+	chain services {
+		udp dport { 53, 67, 123 } accept
+		tcp dport 53 accept
+		icmp type echo-request limit rate 50/second accept
+		icmpv6 type echo-request limit rate 50/second accept
+		# Prometheus scrapes node_exporter, from wherever it lives.
+		ip saddr $PROMETHEUS tcp dport 9100 accept
+	}
+
+	chain in_main {
+		jump services
+		ip saddr $ADMINS tcp dport 22 accept
+		# mDNS, SSDP and similar.
+		meta pkttype { broadcast, multicast } drop
+		goto log_main
+	}
+	chain in_lab {
+		jump services
+		meta pkttype { broadcast, multicast } drop
+		goto log_lab
+	}
+	chain in_iot {
+		jump services
+		meta pkttype { broadcast, multicast } drop
+		goto log_iot
+	}
+	chain in_oob {
+		jump services
+		meta pkttype { broadcast, multicast } drop
+		goto log_oob
+	}
+	chain in_wg {
+		jump services
+		ip saddr $WG_ADMINS tcp dport 22 accept
+		goto log_vpn
+	}
+	chain in_ts {
+#@if TAILSCALE_ENABLE
+		# Who may use this is decided by the tailnet ACL.
+		jump services
+		tcp dport 22 accept
+#@endif
+		goto log_vpn
+	}
+}

@@ -1,0 +1,10 @@
+# Local rules, sid 1000000-1099999. Always "alert": fwall-ips mode decides drops.
+
+# Harmless self-test: from any client, `curl http://example.com/fwall-ips-selftest`
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"FWALL self-test"; flow:established,to_server; http.uri; content:"/fwall-ips-selftest"; classtype:misc-activity; metadata:confidence High, signature_severity Minor, fwall_action drop; sid:1000001; rev:1;)
+
+# Cameras must never look up names outside your control very often.
+alert dns [<IOT_NET>] any -> any any (msg:"FWALL IoT device making many DNS queries"; dns.opcode:0; threshold:type both, track by_src, count 300, seconds 60; classtype:policy-violation; sid:1000002; rev:1;)
+
+# SSH or RDP from an internal host to many others: lateral movement.
+alert tcp $HOME_NET any -> $HOME_NET [22,3389,445] (msg:"FWALL internal admin-port sweep"; flags:S; threshold:type both, track by_src, count 30, seconds 60; classtype:attempted-recon; sid:1000003; rev:1;)

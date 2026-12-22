@@ -1,0 +1,56 @@
+# Inline Suricata.
+#
+# These base chains run at priority filter + 10. An "accept" in the filter chain
+# only ends that chain, so accepted packets continue here, while dropped packets
+# are gone. Suricata never spends CPU on traffic the firewall refuses.
+#
+# "queue ... to <NFT_QUEUES>" spreads flows by a symmetric address hash, so both
+# directions of a flow reach the same worker. The "fanout" flag is not used: it
+# picks the queue by CPU and can split a flow across two workers.
+#
+# Fail-open has three layers:
+#   1. "bypass" flag:       Suricata not running  -> packets are accepted
+#   2. nfq.fail-open: yes:  Suricata too slow     -> overflow is accepted
+#   3. fwall-nfq-watchdog:  Suricata hung         -> it is killed, then layer 1
+table inet fwall {
+	chain ips_forward {
+		type filter hook forward priority filter + 10; policy accept;
+
+		# Flows Suricata has finished with (long downloads, encrypted streams).
+		ct mark & $BYPASS == $BYPASS counter name ips_bypassed accept
+
+		# Everything crossing the internet edge.
+		iifname $WAN goto ips_queue
+		oifname $WAN goto ips_queue
+		# Everything touching the low-trust, management and VPN zones.
+		iifname { $IOT, $OOB, $WG, $TS } goto ips_queue
+		oifname { $IOT, $OOB, $WG, $TS } goto ips_queue
+#@if IPS_EAST_WEST
+		goto ips_queue
+#@endif
+	}
+
+	chain ips_queue {
+		counter name ips_queued
+		queue flags bypass to <NFT_QUEUES>
+	}
+
+	# Clients resolve through Unbound on this router, so their queries hit input
+	# and output, not forward. Without these two chains Suricata would see no
+	# client DNS and every ET DNS rule would be blind.
+	chain ips_dns_in {
+		type filter hook input priority filter + 10; policy accept;
+		iifname { $MAIN, $LAB, $IOT, $OOB, $WG } udp dport 53 goto ips_queue
+	}
+	chain ips_dns_out {
+		type filter hook output priority filter + 10; policy accept;
+		oifname { $MAIN, $LAB, $IOT, $OOB, $WG } udp sport 53 goto ips_queue
+	}
+
+	# Suricata returns its bypass verdict as a packet mark. Save it on the
+	# connection so the rest of the flow skips the queue.
+	chain ips_save_bypass {
+		type filter hook forward priority filter + 20; policy accept;
+		meta mark & $BYPASS == $BYPASS ct mark set ct mark | $BYPASS
+	}
+}

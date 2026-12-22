@@ -1,0 +1,15 @@
+#!/usr/bin/python3
+"""fwall-notify SEVERITY TITLE [BODY]: send an alert, or queue it for retry."""
+import os
+import sys
+sys.path.insert(0, "/usr/local/lib/fwall")
+from fwall_common import notify  # noqa: E402
+
+if len(sys.argv) < 3:
+    sys.exit(__doc__)
+if "WEBHOOK_URL" not in os.environ:
+    for line in open("/etc/fwall/fwall.env"):
+        if "=" in line and not line.startswith("#"):
+            k, v = line.rstrip("\n").split("=", 1)
+            os.environ[k] = v
+notify(sys.argv[1], sys.argv[2], " ".join(sys.argv[3:]))

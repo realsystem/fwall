@@ -1,0 +1,6 @@
+[NetDev]
+Name=<OOB_IF>
+Kind=vlan
+
+[VLAN]
+Id=<OOB_VLAN>

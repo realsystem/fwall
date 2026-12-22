@@ -1,0 +1,7 @@
+[Unit]
+Description=Suricata and firewall metrics for node_exporter
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fwall-metrics
+EnvironmentFile=/etc/fwall/fwall.env

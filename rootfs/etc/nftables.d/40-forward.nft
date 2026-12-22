@@ -1,0 +1,87 @@
+# Zone matrix (new connections; replies are always allowed):
+#
+#  from \ to   WAN    Main   Lab    IoT         OOB
+#  WAN          -     no     no     no          no
+#  Main        yes     -     yes    yes         admins only
+#  Lab         yes    no      -     NVR only    Prometheus only
+#  IoT         no     no     NVR     -          no
+#  OOB         no     no     no     no           -
+#  WireGuard   yes    yes    yes    admins      admins
+table inet fwall {
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state established,related accept
+		ct state invalid counter name drop_invalid drop
+
+		# Never send private destinations to the internet, except the AT&T
+		# gateway's own web page.
+		oifname $WAN ip daddr $BOGONS4 ip daddr != $ATT_GW goto log_other
+
+		iifname vmap {
+			$WAN  : goto fwd_wan,
+			$MAIN : goto fwd_main,
+			$LAB  : goto fwd_lab,
+			$IOT  : goto fwd_iot,
+			$OOB  : goto fwd_oob,
+			$WG   : goto fwd_wg,
+			$TS   : goto fwd_ts
+		}
+		goto log_other
+	}
+
+	chain fwd_wan {
+		# Port forwards go here, with a matching dnat rule. Prefer WireGuard.
+		goto log_wan
+	}
+
+	chain fwd_main {
+		oifname { $WAN, $LAB, $IOT } accept
+		oifname { $WG, $TS } accept
+		# Out-of-band: SSH, web, IPMI/RMCP+, KVM/VNC, serial-over-LAN, SNMP, ping.
+		oifname $OOB ip saddr $ADMINS tcp dport { 22, 23, 80, 443, 623, 5900, 5901, 8443 } accept
+		oifname $OOB ip saddr $ADMINS udp dport { 161, 623 } accept
+		oifname $OOB ip saddr $ADMINS icmp type echo-request accept
+		goto log_main
+	}
+
+	chain fwd_lab {
+		oifname $WAN ip daddr != $ATT_GW accept
+		# The recorder pulls video and talks ONVIF to cameras.
+		oifname $IOT ip saddr $NVR tcp dport { 80, 443, 554, 2020, 8000, 8080, 8554, 8899 } accept
+		oifname $IOT ip saddr $NVR udp dport { 554, 3702 } accept
+		oifname $IOT ip saddr $NVR icmp type echo-request accept
+		# Hardware metrics: SNMP, IPMI and exporters on management interfaces.
+		oifname $OOB ip saddr $PROMETHEUS tcp dport { 9100, 9290 } accept
+		oifname $OOB ip saddr $PROMETHEUS udp dport { 161, 623 } accept
+		# Telemetry targets, when they live in another VLAN. Traffic inside one
+		# VLAN is switched and never gets here.
+		ip daddr $SIEM tcp dport { <SIEM_PORT>, 514, 6514 } accept
+		ip daddr $SIEM udp dport 514 accept
+		goto log_lab
+	}
+
+	chain fwd_iot {
+		# Cameras may push RTSP/RTMP and ONVIF events to the recorder. Nothing
+		# else: no internet, no lateral movement.
+		ip daddr $NVR tcp dport { 554, 1935, 8554 } accept
+		ip daddr $NVR udp dport { 554, 3702 } accept
+		goto log_iot
+	}
+
+	chain fwd_oob {
+		goto log_oob
+	}
+
+	chain fwd_wg {
+		oifname { $WAN, $MAIN, $LAB } accept
+		oifname { $IOT, $OOB } ip saddr $WG_ADMINS accept
+		goto log_vpn
+	}
+
+	chain fwd_ts {
+#@if TAILSCALE_ENABLE
+		oifname { $MAIN, $LAB, $IOT, $OOB } accept
+#@endif
+		goto log_vpn
+	}
+}

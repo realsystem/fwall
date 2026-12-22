@@ -1,0 +1,140 @@
+#!/usr/bin/python3
+"""Once a minute: check the router, alert when a state changes, repair the obvious."""
+import glob
+import json
+import os
+import shutil
+import sys
+import time
+
+sys.path.insert(0, "/usr/local/lib/fwall")
+from fwall_common import flush, log, notify, run  # noqa: E402
+
+STATE = "/run/fwall-health.json"
+BALLAST = "/var/lib/fwall/ballast"
+BALLAST_SIZE = 256 * 1024 * 1024
+WAN = os.environ.get("WAN_IF", "wan0")
+LAN = os.environ.get("LAN_IF", "lan0")
+# check name: consecutive failures before it counts as down
+CHECKS = {"wan": 3, "lan-link": 2, "firewall": 1, "suricata": 3, "suricata-drops": 2, "unbound": 2,
+          "kea": 2, "vector": 5, "siem": 10, "disk": 1, "conntrack": 1, "temperature": 3,
+          "unconfirmed": 1}
+CRITICAL = {"wan", "firewall", "unbound", "kea", "disk", "suricata"}
+
+
+def active(unit):
+    return run("systemctl", "is-active", "-q", unit).returncode == 0
+
+
+def sysint(path):
+    try:
+        return int(open(path).read())
+    except (OSError, ValueError):
+        return 0
+
+
+def check_all(st):
+    r = {}
+    pings = [run("ping", "-n", "-c1", "-W2", "-I", WAN, t).returncode == 0
+             for t in ("1.1.1.1", "8.8.8.8", "9.9.9.9")]
+    r["wan"] = None if any(pings) else "no reply from three public resolvers"
+    r["lan-link"] = None if sysint(f"/sys/class/net/{LAN}/carrier") == 1 else f"{LAN} has no link"
+
+    try:
+        fw = open("/run/fwall-fw.state").read().strip()
+    except OSError:
+        fw = "unknown"
+    if run("nft", "list", "chain", "inet", "fwall", "forward").returncode:
+        fw = "missing"
+    r["firewall"] = None if fw == "ok" else f"ruleset state: {fw}"
+    r["unconfirmed"] = ("a firewall change is waiting for confirm"
+                        if os.path.exists("/var/lib/fwall/nft/pending") else None)
+
+    r["suricata"] = None if active("suricata") else "not running, traffic is uninspected"
+    dropped = 0
+    try:
+        for line in open("/proc/net/netfilter/nfnetlink_queue"):
+            p = line.split()
+            dropped += int(p[5]) + int(p[6])
+    except (OSError, IndexError, ValueError):
+        pass
+    prev = st.get("nfq_dropped", 0)
+    r["suricata-drops"] = f"{dropped - prev} queue drops in a minute" if dropped - prev > 100 else None
+    st["nfq_dropped"] = dropped
+
+    # Ask for a name that is always local, so an internet outage is not a DNS alarm.
+    ok = run("dig", "+short", "+time=2", "+tries=1", "@127.0.0.1", "version.bind", "chaos", "txt")
+    r["unbound"] = None if active("unbound") and ok.returncode == 0 else "resolver does not answer"
+    r["kea"] = None if active("kea-dhcp4-server") else "DHCP server not running"
+    r["vector"] = None if active("vector") else "log shipping stopped"
+    siem = os.environ.get("SIEM_IP")
+    r["siem"] = None if not siem or run("ping", "-n", "-c1", "-W1", siem).returncode == 0 \
+        else f"{siem} unreachable, logs are buffered"
+
+    use = shutil.disk_usage("/var")
+    pct = 100 * (use.total - use.free) / use.total
+    r["disk"] = f"/var is {pct:.0f}% full" if pct > 90 else None
+    if pct > 95:
+        free_space()
+    elif pct < 85 and not os.path.exists(BALLAST):
+        try:
+            fd = os.open(BALLAST, os.O_CREAT | os.O_WRONLY, 0o600)
+            os.posix_fallocate(fd, 0, BALLAST_SIZE)
+            os.close(fd)
+        except OSError:
+            pass
+
+    n, m = (sysint(f"/proc/sys/net/netfilter/nf_conntrack_{x}") for x in ("count", "max"))
+    r["conntrack"] = f"{n} of {m} entries" if m and n > 0.8 * m else None
+
+    hot = max([sysint(f) // 1000 for f in glob.glob("/sys/class/thermal/thermal_zone*/temp")] or [0])
+    r["temperature"] = f"{hot} C" if hot >= 90 else None
+    return r
+
+
+def free_space():
+    """DHCP leases and logins need disk. Give up old IDS logs first."""
+    log("fwall-health", "disk nearly full: deleting rotated logs", True)
+    for f in glob.glob("/var/log/suricata/*.json.*"):
+        os.unlink(f)
+    run("journalctl", "--vacuum-size=200M", timeout=60)
+    run("apt-get", "clean", timeout=60)
+    if os.path.exists(BALLAST):
+        os.unlink(BALLAST)
+    eve = "/var/log/suricata/eve.json"
+    if os.path.exists(eve) and os.path.getsize(eve) > 200 * 1024 * 1024:
+        os.truncate(eve, 0)
+
+
+def main():
+    try:
+        st = json.load(open(STATE))
+    except (OSError, ValueError):
+        st = {}
+    fails, down = st.setdefault("fails", {}), st.setdefault("down", {})
+    now = int(time.time())
+    for name, problem in check_all(st).items():
+        if problem:
+            fails[name] = fails.get(name, 0) + 1
+            if fails[name] >= CHECKS[name] and name not in down:
+                down[name] = now
+                notify("critical" if name in CRITICAL else "warning", f"{name} DOWN", problem)
+        else:
+            fails[name] = 0
+            if name in down:
+                mins = (now - down.pop(name)) // 60
+                notify("info", f"{name} recovered", f"after {mins} min")
+    # A lost lease or a rebooted gateway: ask for a new lease every 10 minutes.
+    if fails.get("wan", 0) >= 5 and now - st.get("wan_kick", 0) > 600:
+        st["wan_kick"] = now
+        log("fwall-health", f"WAN still down, reconfiguring {WAN}")
+        run("networkctl", "reconfigure", WAN)
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f)
+    os.replace(tmp, STATE)
+    flush()
+
+
+if __name__ == "__main__":
+    main()

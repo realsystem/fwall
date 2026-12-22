@@ -1,0 +1,6 @@
+# Addresses and networks fwall-responder must never ban, one per line.
+# Internal networks, the WAN address and its gateway are always protected.
+1.1.1.1
+8.8.8.8
+8.8.4.4
+9.9.9.9

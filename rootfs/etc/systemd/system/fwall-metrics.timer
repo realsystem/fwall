@@ -1,0 +1,10 @@
+[Unit]
+Description=Suricata and firewall metrics for node_exporter
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

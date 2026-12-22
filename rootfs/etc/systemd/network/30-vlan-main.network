@@ -1,0 +1,26 @@
+[Match]
+Name=<MAIN_IF>
+
+[Network]
+Address=<MAIN_GW_CIDR>
+# Keep the address without link, so DNS, DHCP and SSH stay bound while the
+# switch reboots.
+ConfigureWithoutCarrier=yes
+IgnoreCarrierLoss=yes
+LLMNR=no
+MulticastDNS=no
+# Announce the delegated /64. With no prefix from AT&T, no RA prefix is sent.
+IPv6SendRA=yes
+DHCPPrefixDelegation=yes
+IPv6AcceptRA=no
+
+[DHCPPrefixDelegation]
+UplinkInterface=<WAN_IF>
+SubnetId=0
+Announce=yes
+Token=::1
+
+[IPv6SendRA]
+# Clients use the DHCPv4-provided resolver, which also answers AAAA queries.
+EmitDNS=no
+RouterLifetimeSec=1800

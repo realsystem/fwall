@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh the nftables IP feeds
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fwall-blocklist
+EnvironmentFile=/etc/fwall/fwall.env

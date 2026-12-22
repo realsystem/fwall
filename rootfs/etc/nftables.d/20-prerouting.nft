@@ -1,0 +1,95 @@
+table inet fwall {
+	counter drop_wan { }
+	counter drop_main { }
+	counter drop_lab { }
+	counter drop_iot { }
+	counter drop_oob { }
+	counter drop_vpn { }
+	counter drop_other { }
+	counter drop_spoof { }
+	counter drop_invalid { }
+	counter ips_queued { }
+	counter ips_bypassed { }
+
+	# Which source addresses may appear on which internal interface.
+	set zone_src {
+		type ifname . ipv4_addr
+		flags interval
+		elements = {
+			$MAIN . $MAIN_NET,
+			$LAB  . $LAB_NET,
+			$IOT  . $IOT_NET,
+			$OOB  . $OOB_NET,
+			$MGMT . 192.168.254.0/24,
+			$WG   . $WG_NET,
+			$TS   . 100.64.0.0/10
+		}
+	}
+
+	# Strict anti-spoofing by zone, which is why rp_filter can stay loose.
+	chain antispoof {
+		type filter hook prerouting priority raw; policy accept;
+		iifname "lo" accept
+		iifname $WAN ip saddr $ATT_GW accept
+		iifname $WAN ip saddr $BOGONS4 goto log_spoof
+		# DHCP discovery has no source address yet.
+		iifname != $WAN ip saddr 0.0.0.0 udp dport 67 accept
+		iifname != $WAN meta nfproto ipv4 iifname . ip saddr != @zone_src goto log_spoof
+		meta nfproto ipv6 ip6 saddr != { ::, fe80::/10 } fib saddr . iif oif missing goto log_spoof
+	}
+
+	# Clamp TCP MSS to the route MTU. AT&T Fiber is plain 1500-byte Ethernet with
+	# no PPPoE, so this matters for WireGuard (1420) and is free elsewhere.
+	chain mss {
+		type filter hook forward priority mangle; policy accept;
+		tcp flags syn / syn,rst tcp option maxseg size set rt mtu
+	}
+
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname $WAN ip saddr $INTERNAL_NETS masquerade
+	}
+
+	# One log+drop chain per zone. Logs are rate-limited, counters are exact.
+	chain log_wan {
+		counter name drop_wan
+		limit rate 10/second burst 30 packets log prefix "NFT_DROP_WAN " level info
+		drop
+	}
+	chain log_main {
+		counter name drop_main
+		limit rate 10/second burst 30 packets log prefix "NFT_DROP_MAIN " level info
+		# People work here: fail fast instead of hanging.
+		reject with icmpx admin-prohibited
+	}
+	chain log_lab {
+		counter name drop_lab
+		limit rate 10/second burst 30 packets log prefix "NFT_DROP_LAB " level info
+		drop
+	}
+	chain log_iot {
+		counter name drop_iot
+		limit rate 10/second burst 30 packets log prefix "NFT_DROP_IOT " level info
+		drop
+	}
+	chain log_oob {
+		counter name drop_oob
+		limit rate 10/second burst 30 packets log prefix "NFT_DROP_OOB " level info
+		drop
+	}
+	chain log_vpn {
+		counter name drop_vpn
+		limit rate 10/second burst 30 packets log prefix "NFT_DROP_VPN " level info
+		drop
+	}
+	chain log_other {
+		counter name drop_other
+		limit rate 5/second burst 10 packets log prefix "NFT_DROP_OTHER " level info
+		drop
+	}
+	chain log_spoof {
+		counter name drop_spoof
+		limit rate 5/second burst 10 packets log prefix "NFT_DROP_SPOOF " level info
+		drop
+	}
+}

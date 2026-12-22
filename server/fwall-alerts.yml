@@ -1,0 +1,42 @@
+# Slow-moving problems, and the one thing the router cannot report itself: being down.
+groups:
+  - name: fwall
+    rules:
+      - alert: RouterDown
+        expr: up{job="fwall"} == 0
+        for: 2m
+        labels: { severity: critical }
+      - alert: FirewallNotOnMainRuleset
+        expr: fwall_ruleset_ok == 0
+        labels: { severity: critical }
+      - alert: SuricataDown
+        expr: suricata_up == 0
+        for: 5m
+        labels: { severity: critical }
+      - alert: SuricataOverloaded
+        # Overflow is accepted (fail-open), so this means uninspected traffic.
+        expr: sum by (host) (rate(nfqueue_kernel_dropped_total[5m])) > 1
+        for: 10m
+        labels: { severity: warning }
+      - alert: SuricataRulesStale
+        expr: time() - suricata_rules_updated_seconds > 4 * 86400
+        labels: { severity: warning }
+      - alert: ConntrackFilling
+        expr: node_nf_conntrack_entries / node_nf_conntrack_entries_limit > 0.7
+        for: 5m
+        labels: { severity: warning }
+      - alert: IoTProbing
+        expr: rate(nftables_packets_total{counter="drop_iot"}[10m]) > 5
+        for: 30m
+        labels: { severity: info }
+      - alert: SpoofedPackets
+        expr: increase(nftables_packets_total{counter="drop_spoof"}[1h]) > 20
+        labels: { severity: warning }
+      - alert: RouterHot
+        expr: max by (host) (node_thermal_zone_temp) > 85
+        for: 10m
+        labels: { severity: warning }
+      - alert: NicErrors
+        expr: rate(node_network_receive_errs_total{device=~"wan0|lan0"}[10m]) > 0
+        for: 30m
+        labels: { severity: warning }

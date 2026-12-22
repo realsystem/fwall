@@ -1,0 +1,18 @@
+# The trunk carries tagged VLANs only. Untagged frames have no address here and
+# are dropped by the firewall.
+[Match]
+Name=<LAN_SFP_IF>
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+VLAN=<MAIN_IF>
+VLAN=<LAB_IF>
+VLAN=<IOT_IF>
+VLAN=<OOB_IF>
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+LLDP=yes
+EmitLLDP=nearest-bridge
+ConfigureWithoutCarrier=yes

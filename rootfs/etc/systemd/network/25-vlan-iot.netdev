@@ -1,0 +1,6 @@
+[NetDev]
+Name=<IOT_IF>
+Kind=vlan
+
+[VLAN]
+Id=<IOT_VLAN>

@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the nftables IP feeds
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

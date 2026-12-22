@@ -1,0 +1,1 @@
+# Replaced on purpose. Suricata logs are rotated by size: see /etc/fwall/logrotate.conf.

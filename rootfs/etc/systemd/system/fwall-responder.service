@@ -1,0 +1,13 @@
+[Unit]
+Description=Ban and alert on high-confidence Suricata events
+After=nftables.service
+
+[Service]
+ExecStart=/usr/local/sbin/fwall-responder
+EnvironmentFile=/etc/fwall/fwall.env
+Restart=always
+RestartSec=5
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

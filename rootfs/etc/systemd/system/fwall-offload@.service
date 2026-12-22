@@ -1,0 +1,13 @@
+[Unit]
+Description=Disable NIC offloads on %i
+BindsTo=sys-subsystem-net-devices-%i.device
+After=sys-subsystem-net-devices-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/fwall-offload %i
+
+[Install]
+# Tied to the device, so it runs again if the driver resets or reloads the NIC.
+WantedBy=sys-subsystem-net-devices-%i.device

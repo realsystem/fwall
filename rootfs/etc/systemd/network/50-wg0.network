@@ -1,0 +1,12 @@
+#@if WG_ENABLE
+[Match]
+Name=wg0
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address=<WG_GW_CIDR>
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+#@endif

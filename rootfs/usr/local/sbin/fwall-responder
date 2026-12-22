@@ -1,0 +1,146 @@
+#!/usr/bin/python3
+"""Follow eve.json; alert on serious events and ban the external address.
+
+A ban needs all of: severity 1, "confidence High" in the rule metadata, an
+external address that is not allow-listed, and IPS mode. In IDS mode it only
+reports what it would have banned.
+"""
+import ipaddress as ip
+import json
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, "/usr/local/lib/fwall")
+from fwall_common import log, notify, run  # noqa: E402
+
+EVE = os.environ.get("EVE", "/var/log/suricata/eve.json")
+ALLOW = "/etc/fwall/ban-allow.txt"
+DROP_CONF = "/etc/suricata/update/drop.conf"
+BAN_TIME = "1h"
+MAX_BANS_PER_HOUR = 60   # more than this is a bad rule, not an attack
+COOLDOWN = 900           # seconds between alerts for one signature and host
+TAG = "fwall-responder"
+
+
+def ips_mode():
+    try:
+        return os.readlink(DROP_CONF).endswith("drop-ips.conf")
+    except OSError:
+        return False
+
+
+def protected():
+    nets = [ip.ip_network(n) for n in os.environ.get("INTERNAL_NETS", "").split(",") if n]
+    try:
+        for line in open(ALLOW):
+            line = line.split("#")[0].strip()
+            if line:
+                nets.append(ip.ip_network(line, strict=False))
+    except (OSError, ValueError) as e:
+        log(TAG, f"{ALLOW}: {e}", True)
+    wan = os.environ.get("WAN_IF", "wan0")
+    out = run("ip", "-j", "addr", "show", "dev", wan).stdout
+    for a in (json.loads(out)[0].get("addr_info", []) if out.startswith("[{") else []):
+        nets.append(ip.ip_network(a["local"]))
+    for w in re.findall(r"via (\S+)", run("ip", "route", "show", "dev", wan).stdout):
+        nets.append(ip.ip_network(w))
+    return nets
+
+
+def follow(path):
+    """tail -F: start at the end, survive rotation, truncation and absence."""
+    f, ino, buf, first = None, None, "", True
+    while True:
+        if f is None:
+            try:
+                f = open(path, errors="replace")
+                ino = os.fstat(f.fileno()).st_ino
+                if first:
+                    f.seek(0, 2)
+            except OSError:
+                first = False
+                time.sleep(2)
+                continue
+            first = False
+        chunk = f.readline()
+        if chunk:
+            buf += chunk
+            if buf.endswith("\n"):
+                yield buf
+                buf = ""
+            continue
+        try:
+            st = os.stat(path)
+            if st.st_ino != ino or st.st_size < f.tell():
+                f.close()
+                f, buf = None, ""
+                continue
+        except OSError:
+            pass
+        time.sleep(0.3)
+
+
+def external(ev, nets):
+    for k in ("src_ip", "dest_ip"):
+        try:
+            a = ip.ip_address(ev[k])
+        except (KeyError, ValueError):
+            continue
+        if a.is_global and not a.is_multicast and not any(
+                a.version == n.version and a in n for n in nets):
+            return a
+    return None
+
+
+def main():
+    seen, bans, over = {}, [], False
+    log(TAG, f"following {EVE}, mode {'ips' if ips_mode() else 'ids'}")
+    for line in follow(EVE):
+        if '"event_type":"alert"' not in line:
+            continue
+        try:
+            ev = json.loads(line)
+            al = ev["alert"]
+        except (ValueError, KeyError):
+            continue
+        blocked = al.get("action") == "blocked"
+        high = "High" in al.get("metadata", {}).get("confidence", [])
+        if not (blocked or al.get("severity") == 1):
+            continue
+        now = time.time()
+        what = (f"{al.get('signature')} (sid {al.get('signature_id')}) "
+                f"{ev.get('src_ip')} -> {ev.get('dest_ip')}:{ev.get('dest_port', '')}")
+        action = "blocked" if blocked else "alert only"
+        if al.get("severity") == 1 and high:
+            target = external(ev, protected())
+            bans = [t for t in bans if now - t < 3600]
+            if target is None:
+                pass
+            elif not ips_mode():
+                action += f"; burn-in: would ban {target}"
+            elif len(bans) >= MAX_BANS_PER_HOUR:
+                if not over:
+                    notify("critical", "Ban limit reached", "Banning is paused. Check for a bad rule.")
+                over = True
+            else:
+                r = run("nft", "add", "element", "inet", "fwall_dyn", f"ban{target.version}",
+                        f"{{ {target} timeout {BAN_TIME} }}")
+                if r.returncode == 0:
+                    bans.append(now)
+                    over = False
+                    action += f"; banned {target} for {BAN_TIME}"
+                else:
+                    log(TAG, f"ban failed: {r.stderr.strip()}", True)
+        key = (al.get("signature_id"), ev.get("src_ip"), ev.get("dest_ip"))
+        if now - seen.get(key, 0) < COOLDOWN:
+            continue
+        seen[key] = now
+        if len(seen) > 5000:
+            seen = {k: t for k, t in seen.items() if now - t < COOLDOWN}
+        notify("critical" if al.get("severity") == 1 else "warning", what, action)
+
+
+if __name__ == "__main__":
+    main()

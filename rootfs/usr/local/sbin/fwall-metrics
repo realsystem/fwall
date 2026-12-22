@@ -1,0 +1,103 @@
+#!/usr/bin/python3
+"""Write Suricata, NFQUEUE and nftables counters for node_exporter's textfile collector.
+
+Replaces suricata_exporter, which has no Ubuntu package. Interface, conntrack, CPU
+and temperature metrics come from node_exporter itself.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, "/usr/local/lib/fwall")
+from fwall_common import run  # noqa: E402
+
+OUT = "/var/lib/prometheus/node-exporter/fwall.prom"
+lines, typed = [], set()
+
+
+def put(name, value, kind="counter", **labels):
+    if name not in typed:
+        typed.add(name)
+        lines.append(f"# TYPE {name} {kind}")
+    lab = ",".join(f'{k}="{v}"' for k, v in labels.items())
+    lines.append(f"{name}{{{lab}}} {value}" if lab else f"{name} {value}")
+
+
+def flat(d, prefix=""):
+    for k, v in d.items():
+        if isinstance(v, dict):
+            yield from flat(v, f"{prefix}{k}.")
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            yield prefix + k, v
+
+
+KEEP = ("capture.", "decoder.pkts", "decoder.bytes", "decoder.invalid", "detect.alert", "flow.memuse",
+        "flow.memcap", "flow.total", "flow.active", "flow.emerg", "flow_bypassed.", "ips.", "tcp.memuse",
+        "tcp.reassembly_memuse", "tcp.segment_memcap", "tcp.ssn_memcap", "tcp.reassembly_gap",
+        "tcp.sessions", "uptime", "defrag.memuse", "memcap")
+
+up = 0
+r = run("suricatasc", "-c", "dump-counters", timeout=8)
+try:
+    msg = json.loads(r.stdout)["message"]
+    # Per-thread copies would multiply the series; keep the totals.
+    msg = {k: v for k, v in msg.items() if k != "threads"}
+    stats = [(k, v) for k, v in flat(msg) if k.startswith(KEEP)]
+    up = 1 if stats else 0
+    for k, v in sorted(stats):
+        put("suricata_stat", v, "untyped", stat=k)
+except (ValueError, KeyError, AttributeError):
+    pass  # not running, or still loading rules
+put("suricata_up", up, "gauge")
+try:
+    ips = os.readlink("/etc/suricata/update/drop.conf").endswith("drop-ips.conf")
+except OSError:
+    ips = False
+put("suricata_ips_mode", int(ips), "gauge")
+try:
+    put("suricata_rules_updated_seconds",
+        int(os.path.getmtime("/var/lib/suricata/rules/suricata.rules")), "gauge")
+except OSError:
+    pass
+
+try:
+    rows = [x.split() for x in open("/proc/net/netfilter/nfnetlink_queue")]
+except OSError:
+    rows = []
+for name, col, kind in (("nfqueue_waiting_packets", 2, "gauge"), ("nfqueue_kernel_dropped_total", 5, "counter"),
+                        ("nfqueue_user_dropped_total", 6, "counter")):
+    for p in rows:
+        put(name, p[col], kind, queue=p[0])
+
+for table in ("fwall", "fwall_dyn"):
+    try:
+        objs = json.loads(run("nft", "-j", "list", "counters", "table", "inet", table).stdout)["nftables"]
+    except (ValueError, KeyError):
+        continue
+    for o in objs:
+        if "counter" in o:
+            put("nftables_packets_total", o["counter"]["packets"], counter=o["counter"]["name"])
+for s in ("ban4", "ban6"):
+    try:
+        objs = json.loads(run("nft", "-j", "list", "set", "inet", "fwall_dyn", s).stdout)["nftables"]
+        put("fwall_banned_addresses", len(next(o["set"] for o in objs if "set" in o).get("elem", [])),
+            "gauge", set=s)
+    except (ValueError, KeyError, StopIteration):
+        pass
+state = "missing"
+try:
+    state = open("/run/fwall-fw.state").read().strip()
+except OSError:
+    pass
+put("fwall_ruleset_ok", int(state == "ok"), "gauge")
+
+# Group by metric name, as the exposition format requires.
+names = [x.split()[2] for x in lines if x.startswith("#")]
+body = []
+for n in names:
+    body += [x for x in lines if x.startswith(f"# TYPE {n} ") or x.split("{")[0].split()[0] == n]
+tmp = OUT + ".tmp"
+with open(tmp, "w") as f:
+    f.write("\n".join(body) + "\n")
+os.chmod(tmp, 0o644)
+os.replace(tmp, OUT)

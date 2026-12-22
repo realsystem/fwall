@@ -1,0 +1,14 @@
+#@if MGMT_MAC
+[Match]
+Name=mgmt0
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Description=Emergency port: set your laptop to 192.168.254.2/24, ssh to 192.168.254.1
+Address=192.168.254.1/24
+ConfigureWithoutCarrier=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+#@endif
