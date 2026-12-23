@@ -17,6 +17,7 @@ add)
 import ipaddress, sys
 sys.exit(ipaddress.ip_address(sys.argv[1]) not in ipaddress.ip_network(sys.argv[2]))
 P
+	[ "$ip" != "$WG_DNS" ] || { echo "$ip is the router" >&2; exit 1; }
 	grep -rqsF "AllowedIPs=$ip/32" "$DIR" && { echo "$ip is taken" >&2; exit 1; }
 	umask 027; mkdir -p "$DIR"; chgrp systemd-network "$DIR"
 	priv=$(wg genkey) pub=$(wg pubkey <<<"$priv") psk=$(wg genpsk)

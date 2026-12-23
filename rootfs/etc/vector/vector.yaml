@@ -66,7 +66,7 @@ transforms:
     condition: >-
       ._TRANSPORT != "kernel" &&
       includes(["unbound", "kea-dhcp4", "suricata", "sshd", "sshd-session", "sudo", "systemd-networkd",
-      "chronyd", "fwall-notify", "fwall-responder", "fwall-health", "fwall-fw", "fwall-ips",
+      "chronyd", "fwall-notify", "fwall-responder", "fwall-health", "fwall-fw", "fwall-net", "fwall-ips",
       "fwall-nfq-watchdog", "fwall-blocklist"], .SYSLOG_IDENTIFIER)
 
   services:

@@ -6,6 +6,7 @@ import socket
 import subprocess
 import syslog
 import time
+import urllib.error
 import urllib.request
 
 SPOOL = pathlib.Path("/var/spool/fwall")
@@ -54,6 +55,12 @@ def post(event):
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status < 300
+    except urllib.error.HTTPError as e:
+        # The server refuses this message for good. Kept, it would block every later one.
+        if e.code in (400, 413, 422):
+            log("fwall-notify", f"webhook rejected an alert with HTTP {e.code}: {event.get('title')}", True)
+            return True
+        return False
     except Exception:  # noqa: BLE001 - any failure means "retry later"
         return False
 

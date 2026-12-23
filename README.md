@@ -15,6 +15,7 @@ laptop ───── mgmt0 ──│ WireGuard · Vector        │           
 ## Quick start
 
 ```bash
+sudo apt install -y git ethtool
 git clone https://github.com/realsystem/fwall && cd fwall
 cp config.env.example config.env     # fill in the table below
 sudo ./install.sh check              # changes nothing
@@ -26,6 +27,7 @@ Later changes: edit the repo or `config.env`, then
 
 ```bash
 sudo ./install.sh deploy             # validates, copies, restarts only what changed
+sudo fwall-net confirm               # only if deploy says so: keep a network change
 sudo fwall-fw apply                  # firewall only: live, reverts in 60 s
 sudo fwall-fw confirm                # from a NEW ssh login: keep it
 ```
@@ -77,12 +79,12 @@ Replies to allowed connections always pass. `tests/vm/matrix.py` checks this tab
 | Failure | What happens |
 |---|---|
 | Suricata crashes, is stopped or updating | Kernel accepts packets directly (`queue flags bypass`) |
-| Suricata too slow | Overflow is accepted, not dropped (`fail-open: yes`), and alerted |
+| Suricata too slow | Overflow is accepted, not dropped (`fail-open: yes`), and `fwall-health` alerts |
 | Suricata hangs | Watchdog kills it within seconds, then it restarts |
 | Out of memory | Vector and Suricata die first; DNS and DHCP last |
 | Bad firewall change | Reverts by itself unless confirmed from a new login |
 | `/etc/nftables.conf` broken at boot | Last confirmed ruleset, then a built-in emergency ruleset |
-| Bad network change | Reverts after 120 s |
+| Bad network change | Reverts after 120 s, or at the next boot, unless confirmed |
 | Disk filling | Log sizes are capped; at 95% old IDS logs are deleted and a 256 MB reserve is freed |
 | SIEM down | Vector buffers up to 1 GB on disk, then drops new events |
 | Webhook down | Alerts queue on disk and are sent later |

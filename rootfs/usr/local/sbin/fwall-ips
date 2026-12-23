@@ -13,16 +13,21 @@ die() { log "ERROR: $*"; exit 1; }
 [ "$(id -u)" = 0 ] || die "must run as root"
 mode() { case $(readlink "$UPD/drop.conf" 2>/dev/null) in *drop-ips.conf) echo ips ;; *) echo ids ;; esac; }
 
+# With no earlier rules to go back to, run with the local ones.
+fallback() { [ -s "$1" ] || cp /etc/suricata/rules/fwall-local.rules "$1"; }
+
 update() {
+	# The nightly timer and a manual command must not write the rules at once.
+	exec 8>/run/fwall-ips.lock; flock -w 600 8 || { log "ERROR: another update is running"; return 1; }
 	local bak; bak=$(mktemp -p /var/lib/suricata)
 	[ -f "$RULES" ] && cp "$RULES" "$bak"
 	# suricata-update keeps the last download when a source is unreachable.
 	# Its own test and reload are off: we test, and can put the old file back.
 	if ! suricata-update "$@" --no-test --no-reload; then
-		rm -f "$bak"; log "ERROR: suricata-update failed, old rules stay active"; return 1
+		rm -f "$bak"; fallback "$RULES"; log "ERROR: suricata-update failed, old rules stay active"; return 1
 	fi
 	if ! suricata -T -c /etc/suricata/suricata.yaml -l /tmp >/run/fwall-rules-test.log 2>&1; then
-		[ -s "$bak" ] && cat "$bak" >"$RULES"
+		cat "$bak" >"$RULES"; fallback "$RULES"
 		rm -f "$bak"
 		log "ERROR: new rules failed the test (see /run/fwall-rules-test.log), old rules restored"
 		return 1
@@ -46,7 +51,8 @@ mode)
 update) shift; update "$@" ;;
 report)
 	hours=${2:-168}; [[ $hours =~ ^[0-9]+$ ]] || die "hours must be a number"
-	since=$(date -u -d "-$hours hours" +%Y-%m-%dT%H:%M:%S)
+	# Local time, like the timestamps in eve.json.
+	since=$(date -d "-$hours hours" +%Y-%m-%dT%H:%M:%S)
 	# Build the IPS version of the rules in a scratch directory to learn which
 	# sids it would drop.
 	out=$(mktemp -d) || exit 1; trap 'rm -rf "$out"' EXIT
@@ -72,7 +78,9 @@ test)
 	before=$(nft -j list counter inet fwall ips_queued | jq '.nftables[1].counter.packets')
 	sleep 20
 	after=$(nft -j list counter inet fwall ips_queued | jq '.nftables[1].counter.packets')
-	[ -s /proc/net/netfilter/nfnetlink_queue ] && die "something still holds a queue"
+	# Files in /proc have size 0, so read it.
+	grep -q . /proc/net/netfilter/nfnetlink_queue && die "something still holds a queue"
+	[ "$after" -gt "$before" ] || die "no packets passed in 20 s, so this proved nothing. Start a download and repeat."
 	echo "$((after - before)) packets passed the queue rule with no listener. If the download kept going, fail-open works."
 	;;
 status)

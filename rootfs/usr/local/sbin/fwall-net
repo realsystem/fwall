@@ -1,0 +1,121 @@
+#!/bin/bash
+# Applies deployed files, and guards network changes with a dead-man's switch.
+#   fwall-net confirm    keep the network change; run it from a NEW login
+#   fwall-net rollback   undo the unconfirmed network change now
+#   fwall-net status
+# Used by install.sh and systemd:
+#   fwall-net activate BACKUP | restore BACKUP | boot
+set -uo pipefail
+PENDING=/var/lib/fwall/net-pending
+UNIT=fwall-netrollback
+NET='^etc/systemd/network/.*\.(network|netdev)$'
+
+log() { echo "fwall-net: $*"; logger -t fwall-net -- "$*" 2>/dev/null || true; }
+die() { log "ERROR: $*"; exit 1; }
+disarm() { systemctl stop "$UNIT.timer" 2>/dev/null; systemctl reset-failed "$UNIT.service" 2>/dev/null; true; }
+lock() { exec 9>/run/fwall-net.lock; flock -w 30 9 || die "another fwall-net is running"; }
+
+restore_files() {
+	local bk=$1 f
+	# File by file: copying the tree would reset the modes of /etc itself. Remove
+	# the destination first, because this very script may be one of the files.
+	while IFS= read -r f; do
+		mkdir -p "/$(dirname "$f")"; cp -a --remove-destination "$bk/files/$f" "/$f"
+	done < <(cd "$bk/files" && find . -type f)
+	while IFS= read -r f; do rm -f "/$f"; done <"$bk/new"
+	if [ -f "$bk/manifest" ]; then cp "$bk/manifest" /var/lib/fwall/manifest; else rm -f /var/lib/fwall/manifest; fi
+	sync
+}
+
+# networkd creates interfaces but never deletes one whose file is gone. An old VLAN
+# would keep its address and clash with its replacement.
+reload_network() {
+	local lan d
+	lan=$(sed -n 's/^LAN_IF=//p' /etc/fwall/fwall.env 2>/dev/null)
+	for d in /sys/class/net/*; do
+		d=$(basename "$d")
+		[ "$d" = wg0 ] || { [ -n "$lan" ] && [[ $d =~ ^$lan\.[0-9]+$ ]]; } || continue
+		grep -qsx "Name=$d" /etc/systemd/network/*.netdev || ip link del "$d"
+	done
+	networkctl reload
+	sleep 3
+}
+
+# One failed service must not stop the others from getting their new config.
+restart_changed() {
+	local ch=$1
+	changed() { grep -qE "$1" "$ch"; }
+	try() { "$@" || log "ERROR: failed: $*"; }
+	changed '^etc/sysctl' && try sysctl -q --system
+	changed '^etc/systemd/journald' && try systemctl restart systemd-journald
+	# A network change moves the addresses these two serve.
+	changed "^etc/unbound|unbound.service|$NET" && try systemctl restart unbound
+	changed "^etc/kea|kea-dhcp4-server.service|$NET" && try systemctl restart kea-dhcp4-server
+	changed '^etc/chrony' && try systemctl restart chrony
+	changed '^etc/ssh/' && try systemctl reload-or-restart ssh
+	changed '^etc/vector|vector.service' && try systemctl restart vector
+	changed '^etc/default/prometheus' && try systemctl restart prometheus-node-exporter
+	# Loading rules takes a while; traffic passes meanwhile.
+	changed '^etc/suricata/suricata.yaml|suricata.service' && try systemctl --no-block restart suricata
+	changed '^etc/suricata/(update|rules)' && { fwall-ips update --offline || try fwall-ips update; }
+	changed '^etc/fwall|usr/local' && try systemctl restart fwall-responder fwall-nfq-watchdog
+	return 0
+}
+
+restore() {
+	local bk=$1
+	[ -d "$bk/files" ] && [ -f "$bk/changed" ] || die "not a backup: $bk"
+	disarm
+	if grep -qx etc/systemd/network/20-wan.network "$bk/new"; then
+		# Undoing the first installation: hand the box back to netplan.
+		systemctl disable systemd-networkd nftables suricata unbound kea-dhcp4-server vector fwall-responder \
+			fwall-nfq-watchdog fwall-netpending fwall-{health,metrics,logrotate,blocklist,rules}.timer 2>/dev/null
+		restore_files "$bk"; rm -f "$PENDING"
+		mv /var/backups/fwall/netplan/*.yaml /etc/netplan/ 2>/dev/null
+		rm -f /etc/cloud/cloud.cfg.d/99-fwall.cfg
+		systemctl enable systemd-resolved 2>/dev/null && ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+		systemctl daemon-reload; update-initramfs -u
+		log "installation undone, packages kept. Reboot to finish."
+		return
+	fi
+	restore_files "$bk"; rm -f "$PENDING"
+	systemctl daemon-reload
+	grep -qE "$NET" "$bk/changed" && reload_network
+	restart_changed "$bk/changed"
+	log "restored $bk"
+}
+
+main() {
+	[ "$(id -u)" = 0 ] || die "must run as root"
+	case ${1:-status} in
+	activate)
+		local bk=${2:?}
+		if grep -qE "$NET" "$bk/changed"; then
+			lock; disarm
+			systemd-run --quiet --unit="$UNIT" --on-active=120s --timer-property=AccuracySec=1s \
+				/usr/local/sbin/fwall-net rollback || { restore "$bk"; die "cannot arm the rollback timer, change undone"; }
+			exec 9>&-
+			reload_network
+		fi
+		restart_changed "$bk/changed"
+		;;
+	confirm)
+		lock; [ -e "$PENDING" ] || die "nothing to confirm; an unconfirmed change was already rolled back"
+		disarm; rm -f "$PENDING"; sync; log "network change confirmed" ;;
+	rollback)
+		lock; [ -e "$PENDING" ] || die "no unconfirmed network change"
+		log "network change not confirmed, rolling back"; restore "$(cat "$PENDING")" ;;
+	restore) lock; restore "${2:?}" ;;
+	boot)
+		# The timer does not survive a power cycle, and pulling the plug is what people
+		# do when the network is dead. Runs before networkd, so files are enough.
+		[ -e "$PENDING" ] || exit 0
+		log "rebooted with an unconfirmed network change, rolling back"
+		restore_files "$(cat "$PENDING")"; rm -f "$PENDING"; sync ;;
+	status)
+		if [ -e "$PENDING" ]; then echo "PENDING network change, not confirmed"; systemctl list-timers "$UNIT.timer" --no-pager
+		else echo "no pending network change"; fi ;;
+	*) sed -n '2,7p' "$0"; exit 2 ;;
+	esac
+}
+main "$@"; exit

@@ -38,6 +38,11 @@ check("single queue has no range", "to 0\n" in run(SURICATA_CPUS="2")[2]["etc/nf
 off = run(WG_ENABLE="no")[2]
 check("WireGuard off closes its port", "51820" not in off["etc/nftables.d/30-input.nft"])
 check("WireGuard off drops wg0 files", not any("wg0" in f for f in off))
+hook = "https://h.example/x?a=1&b=$HOME;c"
+env = pathlib.Path(tempfile.mkdtemp()) / "e"
+env.write_text(run(WEBHOOK_URL=hook)[2]["etc/fwall/fwall.env"])
+got = subprocess.run(["bash", "-c", f'. {env}; printf %s "$WEBHOOK_URL"'], capture_output=True, text=True).stdout
+check("webhook URL survives the shell", got == hook, got)
 for name, kw in {
     "overlapping VLANs": {"LAB_GW_CIDR": "10.10.10.1/24", "LAB_POOL": "10.10.10.100-10.10.10.200"},
     "VLAN on the AT&T subnet": {"MAIN_GW_CIDR": "192.168.1.1/24", "MAIN_POOL": "192.168.1.100-192.168.1.200"},
@@ -49,6 +54,11 @@ for name, kw in {
     "duplicate VLAN id": {"LAB_VLAN": "10"},
     "shell characters": {"WEBHOOK_URL": "http://x/`id`"},
     "empty value": {"NVR_IP": ""},
+    "admin inside a DHCP pool": {"ADMIN_IPS": "10.10.10.150"},
+    "NVR inside a DHCP pool": {"NVR_IP": "10.10.20.150"},
+    "port out of range": {"WG_PORT": "70000"},
+    "bad host name": {"HOSTNAME": "my router"},
+    "bad time zone": {"TIMEZONE": "../etc/passwd"},
 }.items():
     rc, err, _ = run(**kw)
     check("rejects " + name, rc != 0 and "Traceback" not in err, err or "accepted")

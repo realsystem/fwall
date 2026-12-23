@@ -9,15 +9,21 @@ cd "$(dirname "$(readlink -f "$0")")"
 B=build/rootfs
 BACKUPS=/var/backups/fwall
 STAGED=/var/lib/fwall/staged
+MANIFEST=/var/lib/fwall/manifest
+NETPENDING=/var/lib/fwall/net-pending
+bk=
+export LC_ALL=C
 say() { echo "==> $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run with sudo"
-get() { sed -n "s/^$1=//p" config.env | tail -1 | sed "s/^[\"']//; s/[\"']\$//"; }
+# Same reading as render.py: spaces around the value and one pair of quotes go.
+get() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" config.env | tail -1 | sed "s/[[:space:]]*\$//; s/^[\"']//; s/[\"']\$//"; }
 
 preflight() {
 	. /etc/os-release
 	[ "$ID $VERSION_ID" = "ubuntu 26.04" ] || die "needs Ubuntu 26.04, found $PRETTY_NAME"
 	[ -f config.env ] || die "cp config.env.example config.env, then edit it"
+	command -v ethtool >/dev/null || die "ethtool is missing: sudo apt install ethtool"
 	./render.py
 	# SKIP_HW_CHECK=1 is for preparing a disk image on another machine.
 	[ -z "${SKIP_HW_CHECK:-}" ] && for k in WAN_MAC LAN_MAC MGMT_MAC; do
@@ -55,7 +61,7 @@ packages() {
 	fi
 	local list=(nftables suricata unbound unbound-anchor dns-root-data kea-dhcp4-server
 		chrony wireguard-tools prometheus-node-exporter ethtool conntrack tcpdump curl jq python3
-		iputils-ping bind9-dnsutils logrotate tzdata openssh-server unattended-upgrades intel-microcode sudo)
+		iputils-ping bind9-dnsutils ca-certificates logrotate tzdata openssh-server unattended-upgrades intel-microcode sudo)
 	apt-get install -y -q --no-install-recommends "${list[@]}"
 	# The PPA package already contains suricata-update; Ubuntu's does not.
 	command -v suricata-update >/dev/null || apt-get install -y -q --no-install-recommends suricata-update
@@ -93,6 +99,8 @@ validate() {
 	: >"$t/empty.rules"
 	suricata -T -c $B/etc/suricata/suricata.yaml -S $B/etc/suricata/rules/fwall-local.rules -l "$t" >"$t/suricata" 2>&1 || { tail -20 "$t/suricata"; die "suricata"; }
 	vector validate --no-environment $B/etc/vector/vector.yaml >"$t/vector" 2>&1 || { cat "$t/vector"; die "vector"; }
+	# A broken sshd config is a lockout. -G parses without needing host keys.
+	sshd -G -f $B/etc/ssh/sshd_config.d/10-fwall.conf >/dev/null || die "sshd"
 	visudo -cqf $B/etc/sudoers.d/fwall || die "sudoers"
 	rm -rf "$t"
 }
@@ -103,10 +111,11 @@ mode_for() { case $1 in
 
 # Copy changed files, keeping the old ones. Prints the changed paths.
 copy_files() {
-	local skip=$1 bk f
+	local skip=$1 f
 	# 0700 and cp -a: the old files can hold secrets, and must keep their modes.
 	install -d -m 0700 $BACKUPS
 	bk=$BACKUPS/$(date +%Y%m%d-%H%M%S); mkdir -p "$bk/files"; : >"$bk/new"; : >"$bk/changed"
+	[ ! -f $MANIFEST ] || cp $MANIFEST "$bk/manifest"
 	while IFS= read -r f; do
 		[[ -n $skip && $f =~ $skip ]] && continue
 		cmp -s "$B/$f" "/$f" && continue
@@ -114,7 +123,33 @@ copy_files() {
 		install -D -m "$(mode_for "$f")" "$B/$f" "/$f"
 		echo "$f" >>"$bk/changed"
 	done < <(cd $B && find . -type f | sed 's|^\./||' | sort)
-	ln -sfn "$bk" $BACKUPS/last
+	# Files from an earlier deploy that this config no longer has, for example wg0
+	# after WG_ENABLE=no. Left in place they would stay active.
+	(cd $B && find . -type f | sed 's|^\./||' | sort) >"$bk/manifest.new"
+	if [ -f $MANIFEST ]; then
+		while IFS= read -r f; do
+			[[ -n $skip && $f =~ $skip ]] && continue
+			[ -e "/$f" ] || continue
+			mkdir -p "$bk/files/$(dirname "$f")"; mv "/$f" "$bk/files/$f"
+			echo "$f" >>"$bk/changed"
+		done < <(comm -23 $MANIFEST "$bk/manifest.new")
+	fi
+	install -D -m 0644 "$bk/manifest.new" $MANIFEST
+	# An empty deploy must not replace the backup that "restore" would use.
+	if [ -s "$bk/changed" ]; then ln -sfn "$bk" $BACKUPS/last; fi
+}
+
+identity() {
+	get HOSTNAME >/etc/hostname
+	grep -q "127.0.1.1 .*$(get HOSTNAME)" /etc/hosts || echo "127.0.1.1 $(get HOSTNAME).$(get DOMAIN) $(get HOSTNAME)" >>/etc/hosts
+	ln -sfn "/usr/share/zoneinfo/$(get TIMEZONE)" /etc/localtime
+}
+
+enable_units() {
+	systemctl enable systemd-networkd nftables suricata unbound kea-dhcp4-server chrony ssh vector \
+		prometheus-node-exporter fwall-responder fwall-nfq-watchdog fwall-netpending \
+		fwall-{health,metrics,logrotate,blocklist,rules}.timer \
+		"fwall-offload@$(get WAN_IF)" "fwall-offload@$(get LAN_SFP_IF)" serial-getty@ttyS0
 }
 
 finish_files() {
@@ -128,7 +163,12 @@ finish_files() {
 }
 
 case ${1:-} in
-check) preflight; command -v suricata >/dev/null && command -v vector >/dev/null && validate; say "ok" ;;
+check)
+	preflight
+	if command -v suricata >/dev/null && command -v vector >/dev/null; then validate
+	else say "packages are not installed yet, so \"install\" does the rest of the validation"; fi
+	say "ok"
+	;;
 
 install)
 	preflight; packages; validate
@@ -137,24 +177,18 @@ install)
 	finish_files
 	# netplan and cloud-init would fight our networkd files.
 	mkdir -p $BACKUPS/netplan
-	compgen -G '/etc/netplan/*.yaml' >/dev/null && mv /etc/netplan/*.yaml $BACKUPS/netplan/
+	if compgen -G '/etc/netplan/*.yaml' >/dev/null; then mv /etc/netplan/*.yaml $BACKUPS/netplan/; fi
 	if [ -d /etc/cloud/cloud.cfg.d ]; then echo 'network: {config: disabled}' >/etc/cloud/cloud.cfg.d/99-fwall.cfg; fi
-	get HOSTNAME >/etc/hostname
-	grep -q "127.0.1.1 .*$(get HOSTNAME)" /etc/hosts || echo "127.0.1.1 $(get HOSTNAME).$(get DOMAIN) $(get HOSTNAME)" >>/etc/hosts
-	[ -e "/usr/share/zoneinfo/$(get TIMEZONE)" ] && ln -sfn "/usr/share/zoneinfo/$(get TIMEZONE)" /etc/localtime
+	identity
 	# The router resolves through its own Unbound, with public fallbacks for when
 	# Unbound is broken and you need apt.
 	systemctl disable systemd-resolved 2>/dev/null || true
 	rm -f /etc/resolv.conf
 	printf 'nameserver 127.0.0.1\nnameserver 1.1.1.1\nnameserver 9.9.9.9\noptions timeout:2 attempts:2\n' >/etc/resolv.conf
-	systemctl enable systemd-networkd nftables suricata unbound kea-dhcp4-server chrony ssh vector \
-		prometheus-node-exporter fwall-responder fwall-nfq-watchdog \
-		fwall-{health,metrics,logrotate,blocklist,rules}.timer \
-		"fwall-offload@$(get WAN_IF)" "fwall-offload@$(get LAN_SFP_IF)" serial-getty@ttyS0
+	enable_units
 	say "building the initial rule set (alert-only)"
 	/usr/local/sbin/fwall-ips update ||
-		{ echo "    No download possible now: starting with local rules, the nightly timer retries."
-		  cp -n /etc/suricata/rules/fwall-local.rules /var/lib/suricata/rules/suricata.rules; }
+		echo "    No usable download now: starting with local rules, the nightly timer retries."
 	# .link files must be in the initramfs: the NICs get their names there.
 	update-initramfs -u; if command -v update-grub >/dev/null; then update-grub; fi
 	say "done. Nothing on the live network changed yet. Reboot to become the router:"
@@ -162,53 +196,38 @@ install)
 	;;
 
 deploy)
+	[ ! -e "$NETPENDING" ] || die "a network change is not confirmed yet: sudo fwall-net confirm, or rollback"
 	preflight deploy; validate
 	say "staging the firewall"
 	rm -rf $STAGED; mkdir -p $STAGED; cp -r $B/etc/nftables.conf $B/etc/nftables.d $STAGED/
 	copy_files '^etc/nftables\.(conf|d/)'
+	net=; if grep -qE '^etc/systemd/network/.*\.(network|netdev)$' "$bk/changed"; then net=1; echo "$bk" >"$NETPENDING"; fi
 	finish_files
-	ch=$BACKUPS/last/changed
-	changed() { grep -qE "$1" $ch; }
-	changed '^etc/sysctl' && sysctl -q --system
-	changed '^etc/systemd/journald' && systemctl restart systemd-journald
-	changed '^etc/unbound' && systemctl restart unbound
-	changed '^etc/kea' && systemctl restart kea-dhcp4-server
-	changed '^etc/chrony' && systemctl restart chrony
-	changed '^etc/ssh/' && systemctl reload ssh
-	changed '^etc/vector|vector.service' && systemctl restart vector
-	changed '^etc/default/prometheus' && systemctl restart prometheus-node-exporter
-	changed '^etc/suricata/suricata.yaml|suricata.service' && systemctl restart suricata
-	changed '^etc/suricata/(update|rules)' && { fwall-ips update --offline || fwall-ips update; }
-	changed '^etc/fwall|usr/local' && systemctl restart fwall-responder fwall-nfq-watchdog
-	changed '\.link$' && { update-initramfs -u; echo "    .link files changed: takes effect after a reboot"; }
-	say "changed files:"; sed 's/^/    /' $ch
-	if changed '^etc/systemd/network/.*\.(network|netdev)$'; then
-		# networkd has no dry run, so the same dead-man's switch protects it.
-		systemctl stop fwall-netrollback.timer 2>/dev/null || true
-		systemd-run --quiet --unit=fwall-netrollback --on-active=120s "$PWD/install.sh" restore
-		networkctl reload
-		echo "    NETWORK CHANGED. It reverts in 120 s unless you log in again and run:"
-		echo "        sudo systemctl stop fwall-netrollback.timer"
-	fi
+	identity; hostname "$(get HOSTNAME)"
+	enable_units 2>/dev/null
+	say "changed files:"; sed 's/^/    /' "$bk/changed"
+	if grep -q '\.link$' "$bk/changed"; then update-initramfs -u; echo "    .link files changed: takes effect after a reboot"; fi
 	if diff -rq /etc/nftables.d $STAGED/nftables.d >/dev/null && cmp -s /etc/nftables.conf $STAGED/nftables.conf; then
 		say "firewall unchanged"
 	else
 		say "firewall staged, not active. Next:  sudo fwall-fw apply   then, from a new login,  sudo fwall-fw confirm"
 	fi
+	if [ -n "$net" ]; then
+		say "NETWORK CHANGES NOW. It reverts in 120 s unless you log in again and run:"
+		echo "        sudo fwall-net confirm"
+	fi
+	# systemd runs this part, so it finishes even if the change cuts this login off.
+	if [ -s "$bk/changed" ]; then
+		systemd-run --quiet --collect --wait --pipe --unit=fwall-activate /usr/local/sbin/fwall-net activate "$bk" ||
+			die "activation had errors, see: journalctl -u fwall-activate"
+	fi
+	say "deployed"
 	;;
 
 restore)
-	bk=$(readlink -f $BACKUPS/last) && [ -d "$bk/files" ] || die "no backup"
-	say "restoring $bk"
-	# File by file: copying the tree would reset the modes of /etc itself.
-	(cd "$bk/files" && find . -type f) | while IFS= read -r f; do cp -a "$bk/files/$f" "/$f"; done
-	while IFS= read -r f; do rm -f "/$f"; done <"$bk/new"
-	if [ -d $BACKUPS/netplan ] && [ ! -e /etc/systemd/network/20-wan.network ]; then
-		mv $BACKUPS/netplan/*.yaml /etc/netplan/ 2>/dev/null || true
-		rm -f /etc/cloud/cloud.cfg.d/99-fwall.cfg
-	fi
-	systemctl daemon-reload; networkctl reload || true
-	say "files restored. Restart affected services, or reboot."
+	bk=$(readlink -e $BACKUPS/last) || die "no backup"
+	# Run the copy in this repo: the installed one may be what is being undone.
+	bash rootfs/usr/local/sbin/fwall-net restore "$bk"
 	;;
 *) sed -n '2,7p' "$0"; exit 2 ;;
 esac

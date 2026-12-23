@@ -66,6 +66,15 @@ def derive(c, example):
     for k in ("WG_ENABLE", "TAILSCALE_ENABLE", "IPS_EAST_WEST"):
         if c[k] not in ("yes", "no"):
             die(f"{k} must be yes or no")
+    for k, pat in (("HOSTNAME", r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"), ("DOMAIN", r"[a-z0-9-]+(\.[a-z0-9-]+)*"),
+                   ("VECTOR_VERSION", r"\d+\.\d+\.\d+"), ("TIMEZONE", r"[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*")):
+        if not re.fullmatch(pat, c[k]):
+            die(f"{k} is malformed")
+    if pathlib.Path("/usr/share/zoneinfo/UTC").exists() and not pathlib.Path("/usr/share/zoneinfo", c["TIMEZONE"]).is_file():
+        die("TIMEZONE: no such zone, see: timedatectl list-timezones")
+    for k in ("WG_PORT", "SIEM_PORT"):
+        if not re.fullmatch(r"[0-9]{1,5}", c[k]) or not 1 <= int(c[k]) <= 65535:
+            die(f"{k} is not a port number")
     if c["SIEM_TYPE"] not in ("loki", "opensearch"):
         die("SIEM_TYPE must be loki or opensearch")
     if c["SURICATA_SOURCE"] not in ("ppa", "archive"):
@@ -95,6 +104,14 @@ def derive(c, example):
             for a in filter(None, c[key].split(",")):
                 if ip.IPv4Address(a.strip()) not in nets[zone]:
                     die(f"{key}: {a} is not inside {nets[zone]}")
+                if key == "ADMIN_IPS":
+                    hosts[f"ADMIN_IPS {a.strip()}"] = ip.IPv4Address(a.strip())
+        # Rights are tied to these addresses, so DHCP must never lease them to a stranger.
+        for k, h in hosts.items():
+            for z in ZONES:
+                a, b = (ip.IPv4Address(x) for x in c[f"{z}_POOL"].split(" - "))
+                if a <= h <= b:
+                    die(f"{k} is inside {z}_POOL: DHCP could give it to any device")
     except ValueError as e:
         die(str(e))
     if len({c[f"{z}_VLAN"] for z in ZONES}) != len(ZONES):
@@ -108,6 +125,8 @@ def derive(c, example):
             if a.overlaps(b):
                 die(f"{za} network {a} overlaps {zb} network {b}")
     for k, h in hosts.items():
+        if k not in c:
+            continue
         if not any(h in nets[z] for z in ZONES):
             die(f"{k} is not in any VLAN")
         c[k.replace("_IP", "_IF") if k != "NVR_IP" else "NVR_IF"] = next(
@@ -133,6 +152,8 @@ def derive(c, example):
         cpus = [int(x) for x in c["SURICATA_CPUS"].split(",")]
     except ValueError:
         die("SURICATA_CPUS must be a comma-separated list of core numbers")
+    if min(cpus) < 0:
+        die("SURICATA_CPUS: core numbers start at 0")
     if len(set(cpus)) != len(cpus):
         die("SURICATA_CPUS has duplicates")
     last = len(cpus) - 1

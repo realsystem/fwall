@@ -36,9 +36,12 @@ def protected():
     try:
         for line in open(ALLOW):
             line = line.split("#")[0].strip()
-            if line:
-                nets.append(ip.ip_network(line, strict=False))
-    except (OSError, ValueError) as e:
+            try:
+                if line:
+                    nets.append(ip.ip_network(line, strict=False))
+            except ValueError as e:  # one typo must not unprotect the rest
+                log(TAG, f"{ALLOW}: {e}", True)
+    except OSError as e:
         log(TAG, f"{ALLOW}: {e}", True)
     wan = os.environ.get("WAN_IF", "wan0")
     out = run("ip", "-j", "addr", "show", "dev", wan).stdout

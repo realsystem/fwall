@@ -1,0 +1,15 @@
+[Unit]
+Description=Undo a network change that was never confirmed before the reboot
+ConditionPathExists=/var/lib/fwall/net-pending
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/fwall /var/backups/fwall /usr/local
+After=local-fs.target
+Before=systemd-networkd.service nftables.service network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fwall-net boot
+
+[Install]
+WantedBy=systemd-networkd.service

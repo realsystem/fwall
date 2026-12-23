@@ -65,7 +65,8 @@ try:
 except OSError:
     rows = []
 for name, col, kind in (("nfqueue_waiting_packets", 2, "gauge"), ("nfqueue_kernel_dropped_total", 5, "counter"),
-                        ("nfqueue_user_dropped_total", 6, "counter")):
+                        ("nfqueue_user_dropped_total", 6, "counter"),
+                        ("nfqueue_packets_total", 7, "counter")):
     for p in rows:
         put(name, p[col], kind, queue=p[0])
 

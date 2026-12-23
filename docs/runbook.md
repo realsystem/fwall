@@ -16,6 +16,7 @@ the new one has run for a week.
 
 Ubuntu Server 26.04 LTS, minimized, whole NVMe disk, OpenSSH on, no snaps. Then:
 
+- [ ] `sudo apt install -y git ethtool`
 - [ ] Install your SSH **public key** for your user. The installer stops without one, because it turns
       password logins off.
 - [ ] Connect any port to the *old* network, for package downloads.
@@ -46,7 +47,7 @@ The live network does not change until you reboot.
 ## 4. Bench test before cutover
 
 - [ ] Give your admin workstation the address in `ADMIN_IPS`: static, or a reservation in
-      `rootfs/etc/kea/kea-dhcp4.conf`.
+      `rootfs/etc/kea/kea-dhcp4.conf`. It must lie outside the DHCP pool.
 - [ ] Reboot with WAN and LAN **unplugged**. Connect a laptop to the emergency port with address
       `192.168.254.2/24` and run `ssh you@192.168.254.1`.
 - [ ] `systemctl --failed` is empty. `fwall-fw status` says `boot state: ok`.
@@ -57,7 +58,7 @@ The live network does not change until you reboot.
 
 ```
 configure
-vlan 10,20,30,99
+vlan 10,20,30,99,4000
 exit
 interface tengigabitethernet 1/0/1
 description "fwall lan0"
@@ -68,7 +69,7 @@ spanning-tree portfast
 exit
 ```
 
-- [ ] Create VLAN 4000 as an unused native VLAN, so untagged frames lead nowhere.
+- [ ] VLAN 4000 is an unused native VLAN, so untagged frames lead nowhere. Assign no port to it.
 - [ ] The switch's own management address belongs in VLAN 99.
 - [ ] Do not save (`copy running-config startup-config`) until the cutover works. Then a power
       cycle is your rollback for the switch.
@@ -133,8 +134,8 @@ If `wan0` gets `192.168.1.x`, passthrough is not active: check the MAC, restart 
 | Situation | Do |
 |---|---|
 | Firewall change was wrong | Wait 60 s, or `sudo fwall-fw rollback` |
-| Network change was wrong | Wait 120 s |
-| Another config change was wrong | `sudo ./install.sh restore`, then restart that service |
+| Network change was wrong | Wait 120 s, or `sudo fwall-net rollback`, or power-cycle |
+| Another config change was wrong | `sudo ./install.sh restore` (undoes the last deploy and restarts what it touched) |
 | Locked out of Main | SSH from OOB, then the emergency port, then the serial console |
 | Suricata blocks something it should not | `sudo fwall-ips mode ids` (instant), or `sudo systemctl stop suricata` |
 | Suricata is suspected of anything | `sudo systemctl stop suricata`. Traffic continues, uninspected |
