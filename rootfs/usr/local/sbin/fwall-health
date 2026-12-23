@@ -16,7 +16,7 @@ BALLAST_SIZE = 256 * 1024 * 1024
 WAN = os.environ.get("WAN_IF", "wan0")
 LAN = os.environ.get("LAN_IF", "lan0")
 # check name: consecutive failures before it counts as down
-CHECKS = {"wan": 3, "lan-link": 2, "firewall": 1, "suricata": 3, "suricata-drops": 2, "unbound": 2,
+CHECKS = {"wan": 3, "lan-link": 2, "firewall": 1, "suricata": 3, "suricata-overload": 2, "unbound": 2,
           "kea": 2, "vector": 5, "siem": 10, "disk": 1, "conntrack": 1, "temperature": 3,
           "unconfirmed": 1}
 CRITICAL = {"wan", "firewall", "unbound", "kea", "disk", "suricata"}
@@ -33,11 +33,32 @@ def sysint(path):
         return 0
 
 
+def overflow(st):
+    """Packets that found their queue full since the last run.
+
+    With fail-open the kernel accepts them and counts nothing: its two "dropped"
+    columns stay 0. So compare the packets that reached the queue rule with the
+    packets that Suricata's queues took in.
+    """
+    try:
+        objs = json.loads(run("nft", "-j", "list", "counter", "inet", "fwall", "ips_queued").stdout)["nftables"]
+        sent = next(o["counter"]["packets"] for o in objs if "counter" in o)
+        rows = [x.split() for x in open("/proc/net/netfilter/nfnetlink_queue")]
+        cur = {"owner": [p[1] for p in rows], "sent": sent, "taken": [int(p[7]) for p in rows]}
+    except (OSError, ValueError, KeyError, IndexError, StopIteration):
+        cur = None
+    old, st["queue"] = st.get("queue"), cur
+    # Another owner is a restarted Suricata, a smaller counter a reloaded firewall.
+    if not cur or not old or not cur["owner"] or cur["owner"] != old["owner"] or cur["sent"] < old["sent"]:
+        return 0
+    taken = sum((b - a) % 2**32 for a, b in zip(old["taken"], cur["taken"]))
+    return max(0, cur["sent"] - old["sent"] - taken)
+
+
 def check_all(st):
     r = {}
-    pings = [run("ping", "-n", "-c1", "-W2", "-I", WAN, t).returncode == 0
-             for t in ("1.1.1.1", "8.8.8.8", "9.9.9.9")]
-    r["wan"] = None if any(pings) else "no reply from three public resolvers"
+    r["wan"] = None if any(run("ping", "-n", "-c1", "-W2", "-I", WAN, t).returncode == 0
+                           for t in ("1.1.1.1", "8.8.8.8", "9.9.9.9")) else "no reply from three public resolvers"
     r["lan-link"] = None if sysint(f"/sys/class/net/{LAN}/carrier") == 1 else f"{LAN} has no link"
 
     try:
@@ -48,19 +69,13 @@ def check_all(st):
         fw = "missing"
     r["firewall"] = None if fw == "ok" else f"ruleset state: {fw}"
     r["unconfirmed"] = ("a firewall change is waiting for confirm"
-                        if os.path.exists("/var/lib/fwall/nft/pending") else None)
+                        if os.path.exists("/var/lib/fwall/nft/pending")
+                        else "a network change is waiting for confirm"
+                        if os.path.exists("/var/lib/fwall/net-pending") else None)
 
     r["suricata"] = None if active("suricata") else "not running, traffic is uninspected"
-    dropped = 0
-    try:
-        for line in open("/proc/net/netfilter/nfnetlink_queue"):
-            p = line.split()
-            dropped += int(p[5]) + int(p[6])
-    except (OSError, IndexError, ValueError):
-        pass
-    prev = st.get("nfq_dropped", 0)
-    r["suricata-drops"] = f"{dropped - prev} queue drops in a minute" if dropped - prev > 100 else None
-    st["nfq_dropped"] = dropped
+    missed = overflow(st)
+    r["suricata-overload"] = f"{missed} packets passed uninspected in a minute" if missed > 1000 else None
 
     # Ask for a name that is always local, so an internet outage is not a DNS alarm.
     ok = run("dig", "+short", "+time=2", "+tries=1", "@127.0.0.1", "version.bind", "chaos", "txt")

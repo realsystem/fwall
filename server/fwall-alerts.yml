@@ -14,8 +14,12 @@ groups:
         for: 5m
         labels: { severity: critical }
       - alert: SuricataOverloaded
-        # Overflow is accepted (fail-open), so this means uninspected traffic.
-        expr: sum by (host) (rate(nfqueue_kernel_dropped_total[5m])) > 1
+        # Packets that reached the queue rule but did not fit in a queue. They were
+        # accepted uninspected (fail-open), and the kernel's own drop counters stay 0.
+        expr: >-
+          (sum by (host) (rate(nftables_packets_total{counter="ips_queued"}[5m]))
+          - sum by (host) (rate(nfqueue_packets_total[5m]))) > 20
+          and on (host) suricata_up == 1
         for: 10m
         labels: { severity: warning }
       - alert: SuricataRulesStale

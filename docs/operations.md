@@ -76,6 +76,20 @@ the admin console, and restrict them with ACLs, because every tailnet user you l
   an SOA record. The first matching zone wins.
 - Devices with built-in DNS-over-HTTPS skip Unbound. IoT cannot, since it has no internet access.
 
+## Changing the network
+
+`install.sh deploy` applies changes to addresses, VLANs or WireGuard at once and undoes them after 120 s
+unless you log in again and run `sudo fwall-net confirm`. Pulling the plug also undoes them.
+
+The firewall refers to VLAN interfaces by name, so a new VLAN *ID* or subnet needs the new ruleset too.
+Work from the emergency port, whose rules do not change:
+
+```bash
+sudo ./install.sh deploy && sudo fwall-fw apply
+# from a new login, within 60 s:
+sudo fwall-fw confirm && sudo fwall-net confirm
+```
+
 ## Logs and metrics
 
 | What | Where on the router | Shipped as |
@@ -99,7 +113,7 @@ Logs leave the router as plain HTTP inside your Lab VLAN. If that VLAN is not tr
 authentication in front of the log server. For alerts, prefer a webhook that is not on the SIEM host.
 
 `fwall-health` runs every minute and alerts when something goes down or recovers: WAN, LAN link,
-firewall state, Suricata, queue drops, Unbound, Kea, Vector, SIEM, disk, conntrack, temperature.
+firewall state, Suricata, Suricata overload, Unbound, Kea, Vector, SIEM, disk, conntrack, temperature.
 Test the path with `sudo fwall-notify info "test"`. Nobody can report their own death, so set up the
 `RouterDown` rule in `server/fwall-alerts.yml`.
 
@@ -108,6 +122,7 @@ Test the path with `sudo fwall-notify info "test"`. Nobody can report their own 
 | Command | Purpose |
 |---|---|
 | `fwall-fw status \| check \| apply \| confirm \| rollback` | Firewall changes |
+| `fwall-net status \| confirm \| rollback` | Network changes made by `install.sh deploy` |
 | `fwall-ips status \| report \| mode \| update \| test` | Suricata |
 | `fwall-ban list \| add \| del \| flush` | Ban list |
 | `fwall-wg list \| add \| del` | VPN peers |

@@ -56,13 +56,16 @@ GRO, LRO, TSO and GSO are off on `wan0` and `lan0`. LRO must be off on any route
 the kernel splits merged packets before NFQUEUE hands them over, so turning them off is about
 exact packet visibility and predictable conntrack behavior more than about correctness.
 It costs CPU: at multi-gig speeds this is the first setting to measure. To try GRO, remove `gro`
-from `/usr/local/sbin/fwall-offload` and compare softirq load and `nfqueue_kernel_dropped_total`.
+from `/usr/local/sbin/fwall-offload` and compare softirq load and queue overflow (below).
 
 ## Sizing
 
 Nothing here was benchmarked on real hardware. Expect routing alone to reach multi-gig on an
 i5-T or N305, and expect *uncached, un-bypassed* inspection to be far slower. The speed of a single
-flow is limited by one core. Watch the "queue drops" alert after cutover. If it fires, in this order:
+flow is limited by one core. Watch the `suricata-overload` alert after cutover.
+The kernel does not count packets that a full fail-open queue lets through: its "dropped" columns stay 0.
+`fwall-health` therefore compares the `ips_queued` counter with the packets the queues took in. With GRO
+on, that comparison undercounts. If it fires, in this order:
 add cores to `SURICATA_CPUS`, disable rule categories you do not need, then lower
 `stream.reassembly.depth`.
 
