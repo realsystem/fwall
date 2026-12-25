@@ -31,8 +31,6 @@ def answer(q):
         return row("Home")
     if "Password for" in q:
         return passwords.pop(0)
-    if "router" in q and "WiFi network's" in q:
-        return "192.168.50.1"
     return {"Use it anyway": "n", "Deploy now": "y", "CPU cores": "0,1"}.get(next(
         (k for k in ("Use it anyway", "Deploy now", "CPU cores") if k in q), ""), "")
 

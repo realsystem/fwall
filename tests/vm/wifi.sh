@@ -35,6 +35,7 @@ python3 "$D/wifi_dialog.py" "$W/key" | tr -d '\r' >"$W/wifi-dialog.log"
 is "network name is listed" "$(grep -c 'Home 🏠 .*wpa2/wpa3' "$W/wifi-dialog.log")" "[1-9]*"
 is "wrong password is caught" "$(grep -c -E 'refused the password' "$W/wifi-dialog.log")" "[1-9]*"
 is "right password is proven" "$(grep -c 'The password works' "$W/wifi-dialog.log")" 1
+is "the network's router is found" "$(grep -c "WiFi network.s router \[192.168.50.1\]" "$W/wifi-dialog.log")" 1
 is "password is not echoed" "$(grep -c 'correct horse' "$W/wifi-dialog.log")" 0
 is "deployed" "$(grep -c '==> deployed' "$W/wifi-dialog.log")" 1
 is "password is nowhere on disk in clear" "$(R 'h=$(printf %s "correct horse \"9\"" | od -An -tx1 | tr -d " \n"); grep -rlE "correct horse|$h" /etc /home /root /opt /tmp /var/lib/fwall /var/backups /var/spool /var/log/*.log /boot 2>/dev/null | wc -l')" 0

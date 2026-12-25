@@ -140,9 +140,11 @@ def nics():
     return found
 
 
-def router_now():
-    """The current default gateway if private: with the AT&T gateway as router, that is it."""
-    m = re.search(r"default via (\S+)", out("ip", "-4", "route", "show", "default"))
+def router_now(mac):
+    """The router that the card with this MAC uses now, if private. A router on another
+    card says nothing about the WAN side."""
+    dev = next((n[0] for n in nics() if n[1] == mac), None)
+    m = re.search(r"default via (\S+)", out("ip", "-4", "route", "show", "default", "dev", dev)) if dev else None
     try:
         return m[1] if m and ip.IPv4Address(m[1]).is_private else ""
     except ValueError:
@@ -307,17 +309,28 @@ def ask_wifi(c, card):
                 say(f"    {why}")
                 continue
         text = wifi.conf(ssid, sec, pw, wifi.country(c["TIMEZONE"]))
+        lease = None
         if busy:
             say("  This card carries your current connection, so the password is not tested now.")
         else:
             say("  Trying it, up to 40 seconds ...")
-            if why := wifi.try_join(dev, text):
+            why, lease = wifi.try_join(dev, text)
+            if why:
                 say(f"    {why}")
                 if not yes("Use it anyway?", False):
                     continue
             else:
                 say("    Connected. The password works.")
-        JOIN.update(text=text, name=wifi.show(ssid))
+                if lease:
+                    say(f"    This network offers the address {lease[0]}, its router is {lease[1] or 'not named'}.")
+                else:
+                    say("    The network gave no answer to a DHCP request.")
+                say("    Disconnected again. The card stays off until the router runs, after the reboot.")
+        JOIN.clear()
+        JOIN.update(text=text, name=wifi.show(ssid), router=lease[1] if lease else router_now(card[1]) if busy else "")
+        # Also when only this section is changed: the old address belongs to the old network.
+        if JOIN["router"]:
+            c["ATT_GW_IP"] = JOIN["router"]
         return
 
 
@@ -389,9 +402,14 @@ def s_gateway(c, fresh):
     if c["WAN_TYPE"] == "wifi":
         say("With WiFi as WAN this is the router of that WiFi network. Its private address must be",
             "known, because the firewall drops all other private addresses on the WAN side.")
-        c["ATT_GW_IP"] = ask("Address of the WiFi network's router", fresh and router_now() or c["ATT_GW_IP"], address())
+        known = JOIN["router"] if JOIN else c["ATT_GW_IP"]
+        if JOIN and known:
+            say(f"  Found on '{JOIN['name']}'. Press Enter to use it.")
+        elif not known:
+            say("  It could not be found. A phone on that WiFi shows it as 'Router' or 'Gateway'.")
+        c["ATT_GW_IP"] = ask("Address of the WiFi network's router", known, address())
         return
-    c["ATT_GW_IP"] = ask("Address of the AT&T gateway's own web page", fresh and router_now() or c["ATT_GW_IP"], address())
+    c["ATT_GW_IP"] = ask("Address of the AT&T gateway's own web page", fresh and router_now(c["WAN_MAC"]) or c["ATT_GW_IP"], address())
 
 
 def s_vpn(c, fresh):
