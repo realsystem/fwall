@@ -55,7 +55,9 @@ T = [
 PROBE = """
 import socket, sys
 s = socket.socket(); s.settimeout(6); s.bind((sys.argv[1], 0))
-try: s.connect((sys.argv[2], int(sys.argv[3]))); print("open")
+# connect() can report success when a refusal (ICMP) arrives at just the wrong moment.
+# getpeername() fails unless there really is a connection.
+try: s.connect((sys.argv[2], int(sys.argv[3]))); s.getpeername(); print("open")
 except Exception as e: print(type(e).__name__)
 """
 subprocess.run("ip -n isp route replace 10.10.0.0/16 via 99.100.0.50", shell=True)

@@ -86,7 +86,7 @@ def drive(answers, conf=None, cards=CARDS, installed=False, keys=None):
     return (render.load(w.CONF) if w.CONF.exists() else None), calls, buf.getvalue(), left
 
 
-NICS, NAMES, GW, VLANS = ["1", "2", "", "3"], ["", "", "Etc/UTC"], [""], [""]
+NICS, NAMES, GW, VLANS = ["1", "2", "", "3", ""], ["", "", "Etc/UTC"], [""], [""]
 HOSTS, VPN, ALERTS, IPS = [""] * 6, ["", "", "", "", ""], [""], ["", ""]
 END = ["", "", "y"]   # save, no extra key, install
 plain = NICS + NAMES + GW + VLANS + HOSTS + VPN + ALERTS + IPS + END
@@ -137,7 +137,7 @@ rows = w.wifi.parse(SCAN)
 check("scan is understood", [(r[2], r[3]) for r in rows] == [("5", "wpa2"), ("2.4", "unsupported"), ("2.4", "open")], rows)
 check("hostile network name is defused", w.wifi.show(rows[1][0]) == "evil?[2J")
 rest = NAMES + GW + VLANS + HOSTS + VPN + ALERTS + IPS
-c, calls, text, left = drive(["1", "2", "1", "short", "1", "wrong password", "n", "1", "correct horse", "", ""] + rest + END, cards=WIFI)
+c, calls, text, left = drive(["1", "2", "1", "short", "1", "wrong password", "n", "1", "correct horse", "2", ""] + rest + END, cards=WIFI)
 check("WiFi as WAN, Ethernet as plain LAN", c and c["WAN_TYPE"] == "wifi" and c["LAN_UNTAGGED_MAIN"] == "yes"
       and c["LAN_MAC"] == "02:aa:00:00:00:01" and c["MGMT_MAC"] == "" and not left and w.wifi.CRED.exists(), text[-900:])
 at_lan = text.split("Port to your network")[0].split("Port to the internet")[-1]
@@ -146,7 +146,7 @@ check("the LAN question shows the ports again, WAN marked", "wlp2s0" in at_lan a
 check("the WiFi network's own router is found and used", c and c["ISP_GW_IP"] == "192.168.77.1"
       and "Address of the WiFi network's router [192.168.77.1]" in text)
 LEASE = None
-_, _, text2, _ = drive(["1", "2", "1", "correct horse", "", ""] + NAMES + ["192.168.78.1"] + VLANS + HOSTS + VPN + ALERTS + IPS + END, cards=WIFI)
+_, _, text2, _ = drive(["1", "2", "1", "correct horse", "2", ""] + NAMES + ["192.168.78.1"] + VLANS + HOSTS + VPN + ALERTS + IPS + END, cards=WIFI)
 check("no wrong guess when the router is unknown", "Address of the WiFi network's router:" in text2)
 xid = b"abcd"
 req = w.wifi.discover(b"\x02" * 6, xid)
@@ -164,4 +164,12 @@ conf = w.wifi.conf(b'a"\n}', "wpa2/wpa3", 'p"}\\wd12', "US")
 check("name and password cannot break the config", conf.count("}") == 1 and conf.count('"') == 0)
 check("WPA2 key matches the standard's test vector", "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e"
       in w.wifi.conf(b"IEEE", "wpa2", "password", "US"))
+c, calls, text, left = drive(["1", "1", "correct horse", "none", "2", ""] + NAMES + ["192.168.78.1"] + VLANS + HOSTS + VPN + ALERTS + IPS + END, cards=WIFI)
+check("WiFi as WAN, the only Ethernet port for management", c and c["LAN_MAC"] == "" and c["MGMT_MAC"] == "02:aa:00:00:00:01"
+      and c["MGMT_DHCP"] == "yes" and not left and "can stay in your network" in text, text[-1500:])
+pci = pathlib.Path(tempfile.mkdtemp())
+for slot, cls, net in (("0000:01:00.0", "0x020000", True), ("0000:01:00.1", "0x020000", False), ("0000:00:02.0", "0x030000", False)):
+    (pci / slot / ("net" if net else "x")).mkdir(parents=True)
+    (pci / slot / "class").write_text(cls + "\n")
+check("a card without a working driver is reported", w.dead_cards(pci) == [("0000:01:00.1", "")], w.dead_cards(pci))
 sys.exit(bad > 0)

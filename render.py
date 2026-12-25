@@ -16,11 +16,11 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 # Settings that came later. A config.env without them keeps its old meaning.
-DEFAULTS = {"WAN_TYPE": "ethernet", "LAN_UNTAGGED_MAIN": "no"}
+DEFAULTS = {"WAN_TYPE": "ethernet", "LAN_UNTAGGED_MAIN": "no", "MGMT_DHCP": "no"}
 # Old name: new name. Old config files keep working.
 RENAMED = {"ATT_GW_IP": "ISP_GW_IP"}
 ZONES = ("MAIN", "LAB", "IOT", "OOB")
-OPTIONAL = {"MGMT_MAC", "WEBHOOK_URL", "ADMIN_IPS", "WG_ADMIN_IPS"}
+OPTIONAL = {"LAN_MAC", "MGMT_MAC", "WEBHOOK_URL", "ADMIN_IPS", "WG_ADMIN_IPS"}
 MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 
 
@@ -67,12 +67,16 @@ def derive(c, example):
         if c[k] and not MAC.match(c[k]):
             die(f"{k} is not a MAC address")
     macs = [c[k] for k in ("WAN_MAC", "LAN_MAC", "MGMT_MAC") if c[k]]
+    if c["MGMT_DHCP"] == "yes" and not c["MGMT_MAC"]:
+        die("MGMT_DHCP=yes needs a MGMT_MAC")
+    if not c["LAN_MAC"] and not c["MGMT_MAC"]:
+        die("without a LAN card, set MGMT_MAC: otherwise nobody can log in")
     if len(set(macs)) != len(macs):
         die("two interfaces share a MAC address")
     for k in ("WAN_IF", "LAN_SFP_IF"):
         if not re.match(r"^[a-z][a-z0-9]{1,9}$", c[k]):
             die(f"{k}: use a short lower-case name")
-    for k in ("WG_ENABLE", "TAILSCALE_ENABLE", "IPS_EAST_WEST", "LAN_UNTAGGED_MAIN"):
+    for k in ("WG_ENABLE", "TAILSCALE_ENABLE", "IPS_EAST_WEST", "LAN_UNTAGGED_MAIN", "MGMT_DHCP"):
         if c[k] not in ("yes", "no"):
             die(f"{k} must be yes or no")
     for k, pat in (("HOSTNAME", r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"), ("DOMAIN", r"[a-z0-9-]+(\.[a-z0-9-]+)*"),

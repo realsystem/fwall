@@ -20,7 +20,6 @@ table inet fwall {
 			$LAB  . $LAB_NET,
 			$IOT  . $IOT_NET,
 			$OOB  . $OOB_NET,
-			$MGMT . 192.168.254.0/24,
 			$WG   . $WG_NET,
 			$TS   . 100.64.0.0/10
 		}
@@ -32,6 +31,11 @@ table inet fwall {
 		iifname "lo" accept
 		iifname $WAN ip saddr $ISP_GW accept
 		iifname $WAN ip saddr $BOGONS4 goto log_spoof
+		# The management port may be on any network, so its own routes decide. IPv6 is
+		# off there; drop what the neighbours send without filling the log.
+		iifname $MGMT meta nfproto ipv6 drop
+		iifname $MGMT fib saddr . iif oif missing goto log_spoof
+		iifname $MGMT accept
 		# DHCP discovery has no source address yet.
 		iifname != $WAN ip saddr 0.0.0.0 udp dport 67 accept
 		iifname != $WAN meta nfproto ipv4 iifname . ip saddr != @zone_src goto log_spoof

@@ -6,9 +6,29 @@ Name=mgmt0
 RequiredForOnline=no
 
 [Network]
-Description=Emergency port: set your laptop to 192.168.254.2/24, ssh to 192.168.254.1
+Description=Management port, SSH only. Always 192.168.254.1; a laptop can use 192.168.254.2/24
 Address=192.168.254.1/24
 ConfigureWithoutCarrier=yes
 LinkLocalAddressing=no
 IPv6AcceptRA=no
+LLMNR=no
+MulticastDNS=no
+#@endif
+#@if MGMT_DHCP
+# Also an ordinary client of the network it is plugged into. It takes an address and
+# nothing else: with a route or a DNS server from here, traffic could leave through
+# the management port instead of the WAN.
+DHCP=ipv4
+
+[DHCPv4]
+ClientIdentifier=mac
+UseGateway=no
+UseRoutes=no
+UseDNS=no
+UseNTP=no
+UseHostname=no
+UseDomains=no
+# If this network has the same addresses as the WAN or a VLAN, those win. Then only
+# this port stops working, not the router.
+RouteMetric=4096
 #@endif
