@@ -80,6 +80,7 @@ the admin console, and restrict them with ACLs, because every tailnet user you l
 
 `install.sh deploy` applies changes to addresses, VLANs or WireGuard at once and undoes them after 120 s
 unless you log in again and run `sudo fwall-net confirm`. Pulling the plug also undoes them.
+Without such changes `setup` and `deploy` need no confirmation, except for the firewall.
 
 The firewall refers to VLAN interfaces by name, so a new VLAN *ID* or subnet needs the new ruleset too.
 Work from the emergency port, whose rules do not change:
@@ -89,6 +90,9 @@ sudo ./install.sh deploy && sudo fwall-fw apply
 # from a new login, within 60 s:
 sudo fwall-fw confirm && sudo fwall-net confirm
 ```
+
+**WiFi as WAN** (test setups): the unit is `fwall-wifi`, the encrypted credentials are in
+`/etc/fwall/wifi.cred`. For another network or password run `sudo ./install.sh setup` and change section 1.
 
 ## Logs and metrics
 
@@ -121,6 +125,7 @@ Test the path with `sudo fwall-notify info "test"`. Nobody can report their own 
 
 | Command | Purpose |
 |---|---|
+| `sudo ./install.sh setup` | Change settings by question and answer, then deploy |
 | `fwall-fw status \| check \| apply \| confirm \| rollback` | Firewall changes |
 | `fwall-net status \| confirm \| rollback` | Network changes made by `install.sh deploy` |
 | `fwall-ips status \| report \| mode \| update \| test` | Suricata |

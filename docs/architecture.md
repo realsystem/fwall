@@ -88,6 +88,18 @@ example `dhcpcd` with several `ia_pd` lines) running beside networkd.
 
 AT&T Fiber is plain 1500-byte Ethernet without PPPoE. MSS clamping is on because of WireGuard.
 
+## WiFi as WAN
+
+Only for trying the router. `wpa_supplicant` runs in `fwall-wifi.service`, because networkd cannot join WiFi.
+Its whole configuration is one systemd credential, encrypted with the machine's key and decrypted into
+private memory at start, so no file on disk holds the password in clear. The unit skips itself while the
+WAN card is not a WiFi card, for example between a deploy and the reboot that renames the cards.
+
+`LAN_UNTAGGED_MAIN=yes` moves Main from `lan0.10` to `lan0` itself. It also opens SSH (keys only) to all of
+Main, because such a machine may have neither an OOB network nor an emergency port.
+
+`ATT_GW_IP` matters more here: it is the only private address the firewall accepts on the WAN side.
+
 ## Threat feeds: what changed
 
 - **SSLBL IP rules** were discontinued in January 2025 and the certificate rules stopped updating in
