@@ -23,9 +23,9 @@ def row(text):
 def answer(q):
     if "Port to the internet" in q:
         return row("02:00:00:00:00:00")
-    if "Port to your network" in q:
+    if "behind this router" in q:
         return row("52:54:00:00:00:02")
-    if "Emergency port" in q:
+    if "Management port" in q:
         return row("52:54:00:00:00:03")
     if "Which WiFi network" in q:
         return row("Home")

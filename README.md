@@ -8,8 +8,8 @@ from this repo. No web GUI.
                       ┌───────────────────────────┐
 ISP gateway ── WAN ───┤ nftables → Suricata (NFQ) ├─── LAN ── switch ─┬─ VLAN 10 Main
                       │ Unbound · Kea · chrony    │                   ├─ VLAN 20 Lab/Servers
-laptop ── emergency ──┤ WireGuard · Vector        │                   ├─ VLAN 30 IoT/Cameras
-          port        └───────────────────────────┘                   └─ VLAN 99 OOB management
+management port ──────┤ WireGuard · Vector        │                   ├─ VLAN 30 IoT/Cameras
+(SSH only)            └───────────────────────────┘                   └─ VLAN 99 OOB management
 ```
 
 You choose which network card does what during `setup`; no interface name is fixed. A simple example,
@@ -20,7 +20,10 @@ a small box with one WiFi and one Ethernet card:
 | `wlan0` | WAN | your existing WiFi |
 | `eth0` | LAN | a computer or a plain switch |
 
-After the reboot the chosen cards are called `wan0` and `lan0`, whatever they were before. The rest of the
+With a third card, make it the management port. It accepts SSH and nothing else, and is safe to plug into
+an existing network, unlike the LAN port, which hands out addresses.
+
+After the reboot the chosen cards are called `wan0`, `lan0` and `mgmt0`, whatever they were before. The rest of the
 documentation uses those names.
 
 ## Quick start
@@ -72,9 +75,10 @@ refuses missing, unknown, overlapping or malformed values.
 | `<HOSTNAME>` `<DOMAIN>` `<TIMEZONE>` | `fwall` `home.arpa` `America/Los_Angeles` | Identity and local DNS zone |
 | `<WAN_IF>` / `<WAN_MAC>` | `wan0` | Port to the ISP gateway, pinned by MAC |
 | `<WAN_TYPE>` | `ethernet` | `wifi` joins a WiFi network as WAN, for a test |
-| `<LAN_SFP_IF>` / `<LAN_MAC>` | `lan0` | 10GbE trunk to the switch, pinned by MAC |
+| `<LAN_SFP_IF>` / `<LAN_MAC>` | `lan0` | 10GbE trunk to the switch, pinned by MAC. Empty: no LAN card yet |
 | `<LAN_UNTAGGED_MAIN>` | `no` | `yes`: Main is untagged on the LAN port, so a PC or plain switch works |
-| `<MGMT_MAC>` | empty | Spare copper port as emergency console. **Recommended** |
+| `<MGMT_MAC>` | empty | Spare copper port for management, SSH only. **Recommended** |
+| `<MGMT_DHCP>` | `no` | `yes`: that port is plugged into an existing network and also takes an address there |
 | `<ISP_GW_IP>` | `192.168.1.254` | The ISP gateway's own page, reachable from Main. With WiFi as WAN: that network's router |
 | `<MAIN_VLAN>` `<LAB_VLAN>` `<IOT_VLAN>` `<OOB_VLAN>` | `10` `20` `30` `99` | VLAN IDs |
 | `<…_GW_CIDR>` `<…_POOL>` | `10.10.10.1/24` | Router address and DHCP pool per VLAN |

@@ -1,3 +1,4 @@
+#@if LAN_MAC
 [Match]
 PermanentMACAddress=<LAN_MAC>
 
@@ -6,3 +7,4 @@ Description=Trunk to Dell PowerConnect 8132
 Name=<LAN_SFP_IF>
 MACAddressPolicy=none
 WakeOnLan=off
+#@endif

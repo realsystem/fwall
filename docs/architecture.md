@@ -101,6 +101,14 @@ Main, because such a machine may have neither an OOB network nor an emergency po
 
 `ISP_GW_IP` matters more here: it is the only private address the firewall accepts on the WAN side.
 
+## The management port
+
+`mgmt0` never appears in the forward chain, in Kea or in the router advertisements, so it cannot serve or
+connect the network it is plugged into. Its anti-spoofing rule asks the port's own routes, because its
+network is not known in advance. Its routes have the worst metric: when addresses collide, WAN and VLANs win.
+
+Without a LAN card, `lan0` is a dummy device. Everything else runs unchanged on top of it.
+
 ## Threat feeds: what changed
 
 - **SSLBL IP rules** were discontinued in January 2025 and the certificate rules stopped updating in

@@ -1,0 +1,7 @@
+#@if !LAN_MAC
+# There is no LAN card yet. A dummy port takes its name, so that the VLANs, DHCP, DNS
+# and the firewall run unchanged and nothing has to know about the missing card.
+[NetDev]
+Name=<LAN_SFP_IF>
+Kind=dummy
+#@endif

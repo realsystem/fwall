@@ -140,6 +140,15 @@ def nics():
     return found
 
 
+def dead_cards(root="/sys/bus/pci/devices"):
+    """Ethernet cards on the PCI bus that have no network interface: (slot, driver)."""
+    found = []
+    for d in sorted(pathlib.Path(root).glob("*")):
+        if read(d / "class").startswith("0x0200") and not (d / "net").exists():
+            found.append((d.name, (d / "driver").resolve().name if (d / "driver").exists() else ""))
+    return found
+
+
 def router_now(mac):
     """The router that the card with this MAC uses now, if private. A router on another
     card says nothing about the WAN side."""
@@ -191,17 +200,22 @@ def s_nics(c, fresh):
                 else "   <- in use now" if used else ""
             say(f"    {i}  {name:10} {mac}  {'WiFi' if radio else 'Ethernet':8}  {drv:10} {link}{note}")
     show()
+    for slot, drv in dead_cards():
+        say(f"  NOTE: the machine has another Ethernet port at {slot}, but it does not work"
+            + (f" (driver {drv})." if drv else ": no driver took it."),
+            f"        See why:   lspci -nnk -s {slot}; sudo dmesg | grep -iE 'ixgbe|{slot}'",
+            "        An Intel SFP+ card (ixgbe) stops when a module is not Intel-coded. If dmesg says",
+            "        'unsupported SFP+', unplug the module, or allow it, then reboot:",
+            "          echo 'options ixgbe allow_unsupported_sfp=1' | sudo tee /etc/modprobe.d/ixgbe.conf",
+            "          sudo update-initramfs -u")
     if len(cards) < 2:
         raise SystemExit(f"This machine has {len(cards)} usable network card(s). A router needs two, "
                          "better three. Install the card, or check that its driver loads: lspci -k")
 
     def pick(key, text, optional=False):
         now = next((str(i) for i, n in enumerate(cards, 1) if n[1] == c[key] and n[1] not in taken), "")
-        wired = [str(i) for i, n in enumerate(cards, 1) if n[1] not in taken and not wifi.is_wifi(n[0])]
-        if key == "LAN_MAC" and not now and len(wired) == 1:
-            now = wired[0]
         while True:
-            a = ask(text, now or ("none" if optional else "")).lower()
+            a = ask(text, now or ("none" if key == "MGMT_MAC" or optional and not fresh else "")).lower()
             if a == "r":
                 show(key != "WAN_MAC")
             elif re.fullmatch(r"b ?\d+", a) and 1 <= int(a[1:]) <= len(cards):
@@ -234,21 +248,33 @@ def s_nics(c, fresh):
         JOIN.clear()
     say()
     show(wired_only=True)
-    pick("LAN_MAC", "Port to your network (LAN)")
-    say("  What is at the other end of the LAN cable?",
-        "    1  a switch port set up as a trunk, with all VLANs tagged",
-        "    2  a computer or a plain switch, no VLANs: simple, good for a test")
-    c["LAN_UNTAGGED_MAIN"] = "yes" if ask("1 or 2", "2" if c["LAN_UNTAGGED_MAIN"] == "yes" or
+    say("  The LAN port SERVES a network: it hands out addresses there. Never plug it into a network that",
+        "  already has a router. Card not here yet, or only one Ethernet port that you want for management?",
+        "  Answer 'none'.")
+    pick("LAN_MAC", "Port to the network behind this router (LAN), or 'none'", optional=True)
+    if c["LAN_MAC"]:
+        say("  What is at the other end of the LAN cable?",
+            "    1  a switch port set up as a trunk, with all VLANs tagged",
+            "    2  a computer or a plain switch, no VLANs: simple, good for a test")
+    c["LAN_UNTAGGED_MAIN"] = "no" if not c["LAN_MAC"] else "yes" if ask("1 or 2", "2" if c["LAN_UNTAGGED_MAIN"] == "yes" or
                                           (fresh and c["WAN_TYPE"] == "wifi") else "1", pattern("[12]", "1 or 2")) == "2" else "no"
-    if sum(not wifi.is_wifi(n[0]) for n in cards) > (1 if c["WAN_TYPE"] == "wifi" else 2):
+    if any(n[1] not in taken and not wifi.is_wifi(n[0]) for n in cards):
         say()
         show(wired_only=True)
-        say("  A spare port as emergency access: SSH works there even if the switch or VLANs break.")
-        pick("MGMT_MAC", "Emergency port, or 'none'", optional=True)
+        say("  A management port accepts SSH and nothing else, and works even if the switch or VLANs break.")
+        pick("MGMT_MAC", "Management port, or 'none'", optional=True)
     else:
         c["MGMT_MAC"] = ""
-    if not c["MGMT_MAC"]:
-        say("  No emergency port: if the switch or the VLANs break, you need a monitor or serial console.")
+    if c["MGMT_MAC"]:
+        say("  What is the management port plugged into?",
+            "    1  nothing, or a laptop when needed: fixed address 192.168.254.1",
+            "    2  a network that already has a router: it also takes an address there. It hands out nothing,",
+            "       so this is safe")
+        dhcp = ask("1 or 2", "2" if c["MGMT_DHCP"] == "yes" or fresh and not c["LAN_MAC"] else "1", pattern("[12]", "1 or 2"))
+        c["MGMT_DHCP"] = "yes" if dhcp == "2" else "no"
+    else:
+        c["MGMT_DHCP"] = "no"
+        say("  No management port: if the switch or the VLANs break, you need a monitor or serial console.")
 
 
 # The accepted WiFi network, kept in memory until the summary is accepted.
@@ -458,7 +484,7 @@ def s_ips(c, fresh):
                                       c["IPS_EAST_WEST"] == "yes") else "no"
 
 
-SECTIONS = [("Network cards", s_nics, ("WAN_TYPE", "WAN_MAC", "LAN_MAC", "LAN_UNTAGGED_MAIN", "MGMT_MAC")),
+SECTIONS = [("Network cards", s_nics, ("WAN_TYPE", "WAN_MAC", "LAN_MAC", "LAN_UNTAGGED_MAIN", "MGMT_MAC", "MGMT_DHCP")),
             ("Names", s_names, ("HOSTNAME", "DOMAIN", "TIMEZONE")),
             ("Upstream router", s_gateway, ("ISP_GW_IP",)),
             ("VLANs", s_vlans, tuple(f"{z}_{k}" for z in ZONES for k in ("VLAN", "GW_CIDR", "POOL"))),
@@ -576,7 +602,7 @@ def start():
     """The example, overlaid with an existing config.env. Returns (config, is it new)."""
     c = render.load(EXAMPLE)
     if not CONF.exists():
-        c["MGMT_MAC"] = ""
+        c["LAN_MAC"] = c["MGMT_MAC"] = ""
         c["TIMEZONE"] = out("timedatectl", "show", "-p", "Timezone", "--value").strip() or c["TIMEZONE"]
         return c, True
     old = render.load(CONF)
@@ -647,14 +673,16 @@ def install(*args):
 
 
 def next_steps(c):
+    if not c["LAN_MAC"]:
+        return mgmt_steps(c)
     if c["WAN_TYPE"] == "wifi" or c["LAN_UNTAGGED_MAIN"] == "yes":
         return test_steps(c)
     vlans = ",".join(c[z + "_VLAN"] for z in ZONES)
     say("", "=== What is left, in this order " + "=" * 35,
         "Details for each step are in docs/runbook.md, sections 4 to 7.",
         "1. Reboot with the WAN and LAN cables unplugged:  sudo reboot",
-        "2. " + ("Connect a laptop to the emergency port, set it to 192.168.254.2/24, then:  ssh <user>@192.168.254.1"
-                 if c["MGMT_MAC"] else "Log in at the monitor or serial console (there is no emergency port)."),
+        "2. " + ("Connect a laptop to the management port, set it to 192.168.254.2/24, then:  ssh <user>@192.168.254.1"
+                 if c["MGMT_MAC"] else "Log in at the monitor or serial console (there is no management port)."),
         "   `systemctl --failed` must be empty and `sudo fwall-fw status` must say: boot state: ok",
         f"3. Switch: make the router's port a trunk with tagged VLANs {vlans}.",
         f"4. ISP gateway, http://{c['ISP_GW_IP']}: passthrough or bridge mode, for MAC {c['WAN_MAC']}.",
@@ -662,6 +690,19 @@ def next_steps(c):
         f"6. Give your admin computer the fixed address {c['ADMIN_IPS'].split(',')[0] or '(none set)'}.")
     if c["WG_ENABLE"] == "yes":
         say("7. VPN devices:  sudo fwall-wg add <name> <tunnel-ip> <your-public-name>")
+
+
+def mgmt_steps(c):
+    say("", "=== What is left " + "=" * 50, "1. Reboot:  sudo reboot")
+    if c["MGMT_DHCP"] == "yes":
+        say("2. The management cable can stay in your network. The port takes an address there, often the same as",
+            "   now. To see it, at the monitor:   ip -4 -br a show mgmt0",
+            "3. Log in from a computer in that network:   ssh <user>@<that address>")
+    else:
+        say("2. Connect a laptop to the management port, set it to 192.168.254.2/24:   ssh <user>@192.168.254.1")
+    say("4. Check:   ip -br a show " + c["WAN_IF"] + "      has an address",
+        "            sudo fwall-fw status       says: boot state: ok",
+        "When the LAN card is in:  sudo ./install.sh setup, section 1.")
 
 
 def test_steps(c):
@@ -733,6 +774,11 @@ def main():
             "Network changes revert after 120 s unless you confirm them from a new login.")
         if yes("Deploy now?", False):
             good = install("deploy")
+            if good and not c["LAN_MAC"]:
+                say("", "The ports change their roles at the next reboot, and until then the old LAN port still hands out",
+                    "addresses. Keep its cable out of your network. At the monitor, run now:",
+                    "    sudo fwall-net confirm; sudo fwall-fw apply && sudo fwall-fw confirm; sudo reboot",
+                    "After the reboot the management port is safe to plug in.")
             if good and JOIN:
                 subprocess.run(["systemctl", "restart", "fwall-wifi"])
             sys.exit(0 if good else 1)

@@ -56,7 +56,13 @@ base = base.replace("ISP_GW_IP=192.168.1.254", "ATT_GW_IP=192.168.7.254")
 check("the old name of ISP_GW_IP still works", "define ISP_GW     = 192.168.7.254" in
       run()[2].get("etc/nftables.d/00-defines.nft", ""), run()[1])
 base = base_now
+alone = run(LAN_MAC="", MGMT_MAC="02:00:00:00:00:03", MGMT_DHCP="yes")[2]
+check("no LAN card: a placeholder takes its name", "Kind=dummy" in alone["etc/systemd/network/15-lan-placeholder.netdev"]
+      and "etc/systemd/network/10-lan.link" not in alone and "etc/systemd/network/15-lan-placeholder.netdev" not in files)
+check("management port takes no routes from DHCP", "UseGateway=no" in alone["etc/systemd/network/20-mgmt.network"])
 for name, kw in {
+    "no way in at all": {"LAN_MAC": "", "MGMT_MAC": ""},
+    "DHCP on a missing management port": {"MGMT_DHCP": "yes"},
     "overlapping VLANs": {"LAB_GW_CIDR": "10.10.10.1/24", "LAB_POOL": "10.10.10.100-10.10.10.200"},
     "VLAN on the ISP gateway's subnet": {"MAIN_GW_CIDR": "192.168.1.1/24", "MAIN_POOL": "192.168.1.100-192.168.1.200"},
     "pool outside subnet": {"IOT_POOL": "10.10.31.100-10.10.31.200"},

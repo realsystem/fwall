@@ -53,6 +53,26 @@ What `install` does, in order:
 
 The live network does not change until you reboot.
 
+### The management port on an existing network
+
+Usually the onboard port. In `setup`, choose it as management port and answer `2`: a network that already
+has a router. After the reboot it is called `mgmt0` and
+
+- is an ordinary client there: an address by DHCP, often the same one as before, plus the fixed
+  `192.168.254.1` for a laptop plugged in directly,
+- accepts SSH (keys only) and ping from that network, and nothing else,
+- **hands out nothing:** no DHCP, no DNS, no IPv6 announcements, and it forwards no traffic,
+- takes no route or DNS server from there, so SSH works from that network itself, not from behind its router.
+
+That network must not use the same addresses as the WAN or a VLAN. If it does, only the management port
+stops working. After the cutover the old network is gone: put the port into OOB, or answer `1`.
+
+**When a port changes from LAN to management**, it hands out addresses until the reboot. Keep its cable out
+of your network until then.
+
+`setup` also accepts `none` for the LAN card, if it has not arrived. The router then runs, reachable over the
+management port, and serves no one.
+
 ### Trying it with WiFi as WAN
 
 For a test before the real cards arrive, a machine with one Ethernet port and a WiFi card is enough. In
@@ -95,7 +115,7 @@ To give up the test: `sudo ./install.sh restore`, reboot, and plug the cable bac
 Work at the **monitor and keyboard**: the LAN port stops being a plain port, so an SSH login over it ends.
 
 1. Shut down, put the cards in, start, and run `sudo ./install.sh setup`.
-2. Change section 1: WAN, LAN (now answer `1`, a switch trunk) and the emergency port. Then section 3:
+2. Change section 1: WAN, LAN (now answer `1`, a switch trunk) and the management port. Then section 3:
    the address of the ISP gateway. Section 8 if the CPU changed.
 3. Accept, and answer `y` to deploy. The stored WiFi password is deleted.
 4. Keep the network change, and load the firewall that belongs to it. **Both are needed before the reboot**:

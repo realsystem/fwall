@@ -18,6 +18,14 @@ table inet fwall {
 		} accept
 		icmpv6 type { mld-listener-query, mld-listener-report, mld2-listener-report } ip6 saddr fe80::/10 accept
 
+		# The management port: SSH (above), ping, and its own DHCP lease. The rest of
+		# that network's chatter is dropped without a log line.
+		iifname $MGMT icmp type echo-request limit rate 10/second accept
+#@if MGMT_DHCP
+		iifname $MGMT udp sport 67 udp dport 68 accept
+#@endif
+		iifname $MGMT meta pkttype { broadcast, multicast } drop
+
 		iifname vmap {
 			$WAN  : goto in_wan,
 			$MAIN : goto in_main,
