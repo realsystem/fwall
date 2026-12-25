@@ -133,6 +133,9 @@ rest = NAMES + GW + VLANS + HOSTS + VPN + ALERTS + IPS
 c, calls, text, left = drive(["1", "2", "1", "short", "1", "wrong password", "n", "1", "correct horse", "", ""] + rest + END, cards=WIFI)
 check("WiFi as WAN, Ethernet as plain LAN", c and c["WAN_TYPE"] == "wifi" and c["LAN_UNTAGGED_MAIN"] == "yes"
       and c["LAN_MAC"] == "02:aa:00:00:00:01" and c["MGMT_MAC"] == "" and not left and w.wifi.CRED.exists(), text[-900:])
+at_lan = text.split("Port to your network")[0].split("Port to the internet")[-1]
+check("the LAN question shows the ports again, WAN marked", "wlp2s0" in at_lan and "chosen as WAN" in at_lan
+      and "eno1" in at_lan, at_lan)
 check("wrong passwords are caught", "8 to 63" in text and "refused" in text and "Company logins" in text)
 check("password is nowhere in the output or config.env", "correct horse" not in text + w.CONF.read_text())
 check("next steps fit the test setup", "Unplug the LAN port" in text and "DHCPS-fixed" not in text)

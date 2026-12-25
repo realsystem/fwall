@@ -179,18 +179,19 @@ def s_nics(c, fresh):
     say("Which port goes where. The list shows the cards in this machine.",
         "To tell ports apart: 'b 2' blinks the LED of number 2 for 10 seconds; 'r' reads the",
         "list again after you plug or unplug a cable.")
-    cards = []
+    cards, taken = [], {}
 
-    def show():
+    def show(wired_only=False):
         cards[:] = nics()
         for i, (name, mac, drv, link, used) in enumerate(cards, 1):
-            say(f"    {i}  {name:10} {mac}  {'WiFi' if wifi.is_wifi(name) else 'Ethernet':8}  {drv:10} "
-                f"{link}{'   <- in use now' if used else ''}")
+            radio = wifi.is_wifi(name)
+            note = f"   <- chosen as {taken[mac]}" if mac in taken else "   (WiFi: only for WAN)" if radio and wired_only \
+                else "   <- in use now" if used else ""
+            say(f"    {i}  {name:10} {mac}  {'WiFi' if radio else 'Ethernet':8}  {drv:10} {link}{note}")
     show()
     if len(cards) < 2:
         raise SystemExit(f"This machine has {len(cards)} usable network card(s). A router needs two, "
                          "better three. Install the card, or check that its driver loads: lspci -k")
-    taken = {}
 
     def pick(key, text, optional=False):
         now = next((str(i) for i, n in enumerate(cards, 1) if n[1] == c[key] and n[1] not in taken), "")
@@ -200,7 +201,7 @@ def s_nics(c, fresh):
         while True:
             a = ask(text, now or ("none" if optional else "")).lower()
             if a == "r":
-                show()
+                show(key != "WAN_MAC")
             elif re.fullmatch(r"b ?\d+", a) and 1 <= int(a[1:]) <= len(cards):
                 dev = cards[int(a[1:]) - 1][0]
                 say(f"    blinking {dev} ...")
@@ -229,6 +230,8 @@ def s_nics(c, fresh):
         ask_wifi(c, wan)
     else:
         JOIN.clear()
+    say()
+    show(wired_only=True)
     pick("LAN_MAC", "Port to your network (LAN)")
     say("  What is at the other end of the LAN cable?",
         "    1  a switch port set up as a trunk, with all VLANs tagged",
@@ -236,6 +239,8 @@ def s_nics(c, fresh):
     c["LAN_UNTAGGED_MAIN"] = "yes" if ask("1 or 2", "2" if c["LAN_UNTAGGED_MAIN"] == "yes" or
                                           (fresh and c["WAN_TYPE"] == "wifi") else "1", pattern("[12]", "1 or 2")) == "2" else "no"
     if sum(not wifi.is_wifi(n[0]) for n in cards) > (1 if c["WAN_TYPE"] == "wifi" else 2):
+        say()
+        show(wired_only=True)
         say("  A spare port as emergency access: SSH works there even if the switch or VLANs break.")
         pick("MGMT_MAC", "Emergency port, or 'none'", optional=True)
     else:
@@ -255,7 +260,7 @@ def ask_wifi(c, card):
     if missing:
         say("  Installing the WiFi tools: " + " ".join(missing))
         if subprocess.run(["apt-get", "install", "-y", "-q", "--no-install-recommends", *missing, "wireless-regdb"],
-                          stdout=subprocess.DEVNULL).returncode:
+                          stdout=subprocess.DEVNULL, env={**os.environ, "NEEDRESTART_SUSPEND": "1"}).returncode:
             raise SystemExit("That failed. Try:  sudo apt update && sudo apt install -y " + " ".join(missing))
     if wifi.CRED.exists() and not JOIN and not yes("A WiFi network is already stored. Choose another?", False):
         return
