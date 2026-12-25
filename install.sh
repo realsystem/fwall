@@ -1,5 +1,6 @@
 #!/bin/bash
 # fwall installer for Ubuntu Server 26.04 LTS.
+#   ./install.sh setup      asks for every setting, writes config.env, then installs
 #   ./install.sh check      preflight and config validation, changes nothing
 #   ./install.sh install    first install: packages, files, services. Then reboot.
 #   ./install.sh deploy     push config changes to a running router
@@ -77,7 +78,7 @@ check_ssh_key() {
 preflight() {
 	. /etc/os-release
 	[ "$ID $VERSION_ID" = "ubuntu 26.04" ] || die "needs Ubuntu Server 26.04, found $PRETTY_NAME"
-	[ -f config.env ] || die "no config.env yet. Run:  cp config.env.example config.env && nano config.env"
+	[ -f config.env ] || die "no config.env yet. Run:  sudo ./install.sh setup   (or: cp config.env.example config.env && nano config.env)"
 	command -v ethtool >/dev/null || die "ethtool is missing. Run:  sudo apt install -y ethtool"
 	./render.py || die "config.env has a problem (see the line above). Run:  nano config.env"
 	# SKIP_HW_CHECK=1 is for preparing a disk image on another machine.
@@ -221,6 +222,13 @@ finish_files() {
 
 cmd=${1:-}
 case $cmd in
+setup)
+	. /etc/os-release
+	[ "$ID $VERSION_ID" = "ubuntu 26.04" ] || die "needs Ubuntu Server 26.04, found $PRETTY_NAME"
+	command -v ethtool >/dev/null || { say "installing ethtool, needed to read the network cards"; apt-get update -q; apt-get install -y -q ethtool; }
+	exec python3 ./configure.py
+	;;
+
 check)
 	preflight
 	if command -v suricata >/dev/null && command -v vector >/dev/null; then validate
@@ -287,5 +295,5 @@ restore)
 	# Run the copy in this repo: the installed one may be what is being undone.
 	bash rootfs/usr/local/sbin/fwall-net restore "$bk"
 	;;
-*) sed -n '2,7p' "$0"; exit 2 ;;
+*) sed -n '2,8p' "$0"; exit 2 ;;
 esac

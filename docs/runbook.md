@@ -28,10 +28,11 @@ Ubuntu Server 26.04 LTS, minimized, whole NVMe disk, OpenSSH on, no snaps. Then:
 
 ```bash
 git clone https://github.com/realsystem/fwall && cd fwall
-cp config.env.example config.env && nano config.env
-sudo ./install.sh check
-sudo ./install.sh install
+sudo ./install.sh setup
 ```
+
+`setup` asks for every setting, writes `config.env`, runs `check` and offers to run `install`. To edit
+the file by hand instead: `cp config.env.example config.env`, then run `check` and `install` yourself.
 
 What `install` does, in order:
 

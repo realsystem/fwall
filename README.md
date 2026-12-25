@@ -17,13 +17,15 @@ laptop ───── mgmt0 ──│ WireGuard · Vector        │           
 ```bash
 sudo apt install -y git ethtool
 git clone https://github.com/realsystem/fwall && cd fwall
-cp config.env.example config.env     # fill in the table below
-sudo ./install.sh check              # changes nothing
-sudo ./install.sh install            # packages, configs, services
+sudo ./install.sh setup              # asks for every setting, checks them, offers to install
 # read docs/runbook.md, then reboot and move the cables
 ```
 
-Later changes: edit the repo or `config.env`, then
+`setup` shows your network cards, can add your SSH key, and changes nothing until you accept its
+summary. Run it again to change a setting. By hand instead: `cp config.env.example config.env`, edit it,
+then `sudo ./install.sh check` and `sudo ./install.sh install`.
+
+Later changes: run `setup` again, or edit the repo or `config.env`, then
 
 ```bash
 sudo ./install.sh deploy             # validates, copies, restarts only what changed
@@ -96,7 +98,7 @@ Replies to allowed connections always pass. `tests/vm/matrix.py` checks this tab
 
 | Path | Content |
 |---|---|
-| `config.env.example`, `render.py`, `install.sh` | Settings, templating, installation |
+| `config.env.example`, `configure.py`, `render.py`, `install.sh` | Settings, guided setup, templating, installation |
 | `rootfs/` | Every file as it lands on the router |
 | `server/` | Prometheus scrape config and alert rules |
 | `docs/architecture.md` | Design decisions, including NFQUEUE versus AF_PACKET |
