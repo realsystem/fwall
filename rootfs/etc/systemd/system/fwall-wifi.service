@@ -1,0 +1,24 @@
+#@if WAN_TYPE=wifi
+[Unit]
+Description=Join the WiFi network that serves as WAN
+Documentation=file:/etc/fwall/wifi.cred
+BindsTo=sys-subsystem-net-devices-<WAN_IF>.device
+After=sys-subsystem-net-devices-<WAN_IF>.device nftables.service
+StartLimitIntervalSec=0
+# After a deploy the card keeps its old name until the reboot. Skip, do not fail.
+ConditionPathExists=/sys/class/net/<WAN_IF>/phy80211
+
+[Service]
+# The network name and password are encrypted with this machine's own key. The clear
+# text exists only in this unit's private memory-backed directory (%d), root only.
+LoadCredentialEncrypted=wifi.conf:/etc/fwall/wifi.cred
+ExecStartPre=-/usr/sbin/rfkill unblock wifi
+ExecStart=/usr/sbin/wpa_supplicant -Dnl80211 -i<WAN_IF> -c%d/wifi.conf
+# Power saving adds tens of milliseconds to every packet.
+ExecStartPost=-/usr/sbin/iw dev <WAN_IF> set power_save off
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=sys-subsystem-net-devices-<WAN_IF>.device
+#@endif

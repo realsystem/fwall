@@ -43,6 +43,15 @@ env = pathlib.Path(tempfile.mkdtemp()) / "e"
 env.write_text(run(WEBHOOK_URL=hook)[2]["etc/fwall/fwall.env"])
 got = subprocess.run(["bash", "-c", f'. {env}; printf %s "$WEBHOOK_URL"'], capture_output=True, text=True).stdout
 check("webhook URL survives the shell", got == hook, got)
+flat = run(LAN_UNTAGGED_MAIN="yes", WAN_TYPE="wifi")[2]
+check("untagged Main sits on the port itself", 'define MAIN = "lan0"' in flat["etc/nftables.d/00-defines.nft"]
+      and "Address=10.10.10.1/24" in flat["etc/systemd/network/20-lan.network"]
+      and "etc/systemd/network/25-vlan-main.netdev" not in flat and "etc/systemd/system/fwall-wifi.service" in flat)
+check("the default has no WiFi and only tagged VLANs", "etc/systemd/system/fwall-wifi.service" not in files
+      and "Address=" not in files["etc/systemd/network/20-lan.network"])
+base_now, base = base, "\n".join(x for x in base.splitlines() if not x.startswith(("WAN_TYPE", "LAN_UNTAGGED")))
+check("an older config.env still works", run()[0] == 0, run()[1])
+base = base_now
 for name, kw in {
     "overlapping VLANs": {"LAB_GW_CIDR": "10.10.10.1/24", "LAB_POOL": "10.10.10.100-10.10.10.200"},
     "VLAN on the AT&T subnet": {"MAIN_GW_CIDR": "192.168.1.1/24", "MAIN_POOL": "192.168.1.100-192.168.1.200"},

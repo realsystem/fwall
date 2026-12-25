@@ -18,7 +18,7 @@ Ubuntu Server 26.04 LTS, minimized, whole NVMe disk, OpenSSH on, no snaps. Then:
 
 - [ ] `sudo apt install -y git ethtool`
 - [ ] Install your SSH **public key** for your user. The installer stops without one, because it turns
-      password logins off.
+      password logins off. From your computer: `ssh-copy-id you@<router>`.
 - [ ] Connect any port to the *old* network, for package downloads.
 - [ ] Read the permanent MAC addresses:
       `for n in /sys/class/net/e*; do ethtool -P $(basename $n); done`
@@ -28,10 +28,11 @@ Ubuntu Server 26.04 LTS, minimized, whole NVMe disk, OpenSSH on, no snaps. Then:
 
 ```bash
 git clone https://github.com/realsystem/fwall && cd fwall
-cp config.env.example config.env && nano config.env
-sudo ./install.sh check
-sudo ./install.sh install
+sudo ./install.sh setup
 ```
+
+`setup` asks for every setting, writes `config.env`, runs `check` and offers to run `install`. To edit
+the file by hand instead: `cp config.env.example config.env`, then run `check` and `install` yourself.
 
 What `install` does, in order:
 
@@ -43,6 +44,24 @@ What `install` does, in order:
 6. Enables the services, downloads rules (alert-only) and rebuilds the initramfs.
 
 The live network does not change until you reboot.
+
+### Trying it with WiFi as WAN
+
+For a test before the real cards arrive, a machine with one Ethernet port and a WiFi card is enough. In
+`setup`, choose the WiFi card as WAN, pick the network, enter its password, choose the Ethernet port as LAN
+and answer `2` (a computer or a plain switch) for the other end of the cable.
+
+- The password is tried at once if the card is not in use, then stored encrypted in
+  `/etc/fwall/wifi.cred`. The key is this machine's own (`/var/lib/systemd/credential.secret`), so a copied
+  file or a backup of it is useless elsewhere. It does not protect against root on this machine, or against
+  someone who has the whole disk, unless the disk is encrypted.
+- **Unplug the LAN port from your home network before the reboot.** The router serves DHCP on it.
+- Main is untagged, and SSH with a key is open to all of Main, because there is no emergency port.
+- Not a performance test: WiFi is the bottleneck, and the AT&T passthrough is not involved. WireGuard
+  cannot be reached from outside.
+- DHCP on an untagged Main can also answer devices in tagged VLANs. Do not mix the two beyond a test.
+
+When the cards are in, run `setup` again, change section 1, deploy, and reboot.
 
 ## 4. Bench test before cutover
 
