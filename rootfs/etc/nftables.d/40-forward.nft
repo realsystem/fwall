@@ -13,9 +13,9 @@ table inet fwall {
 		ct state established,related accept
 		ct state invalid counter name drop_invalid drop
 
-		# Never send private destinations to the internet, except the AT&T
+		# Never send private destinations to the internet, except the ISP
 		# gateway's own web page.
-		oifname $WAN ip daddr $BOGONS4 ip daddr != $ATT_GW goto log_other
+		oifname $WAN ip daddr $BOGONS4 ip daddr != $ISP_GW goto log_other
 
 		iifname vmap {
 			$WAN  : goto fwd_wan,
@@ -45,7 +45,7 @@ table inet fwall {
 	}
 
 	chain fwd_lab {
-		oifname $WAN ip daddr != $ATT_GW accept
+		oifname $WAN ip daddr != $ISP_GW accept
 		# The recorder pulls video and talks ONVIF to cameras.
 		oifname $IOT ip saddr $NVR tcp dport { 80, 443, 554, 2020, 8000, 8080, 8554, 8899 } accept
 		oifname $IOT ip saddr $NVR udp dport { 554, 3702 } accept

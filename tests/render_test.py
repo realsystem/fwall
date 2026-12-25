@@ -52,9 +52,13 @@ check("the default has no WiFi and only tagged VLANs", "etc/systemd/system/fwall
 base_now, base = base, "\n".join(x for x in base.splitlines() if not x.startswith(("WAN_TYPE", "LAN_UNTAGGED")))
 check("an older config.env still works", run()[0] == 0, run()[1])
 base = base_now
+base = base.replace("ISP_GW_IP=192.168.1.254", "ATT_GW_IP=192.168.7.254")
+check("the old name of ISP_GW_IP still works", "define ISP_GW     = 192.168.7.254" in
+      run()[2].get("etc/nftables.d/00-defines.nft", ""), run()[1])
+base = base_now
 for name, kw in {
     "overlapping VLANs": {"LAB_GW_CIDR": "10.10.10.1/24", "LAB_POOL": "10.10.10.100-10.10.10.200"},
-    "VLAN on the AT&T subnet": {"MAIN_GW_CIDR": "192.168.1.1/24", "MAIN_POOL": "192.168.1.100-192.168.1.200"},
+    "VLAN on the ISP gateway's subnet": {"MAIN_GW_CIDR": "192.168.1.1/24", "MAIN_POOL": "192.168.1.100-192.168.1.200"},
     "pool outside subnet": {"IOT_POOL": "10.10.31.100-10.10.31.200"},
     "pool containing the router": {"IOT_POOL": "10.10.30.1-10.10.30.200"},
     "admin outside Main": {"ADMIN_IPS": "10.10.20.5"},

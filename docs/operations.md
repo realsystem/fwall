@@ -45,8 +45,8 @@ sudo fwall-wg add phone  10.10.200.20 vpn.example.net > phone.conf    # normal p
 sudo fwall-wg del phone
 ```
 
-The config holds the only copy of the private key. Move it to the device and delete the file. The
-AT&T address changes rarely but is not fixed, so use a dynamic-DNS name as the endpoint.
+The config holds the only copy of the private key. Move it to the device and delete the file. Your
+public address can change, so use a dynamic-DNS name as the endpoint.
 
 **Tailscale** (optional) needs no open port. Set `TAILSCALE_ENABLE=yes`, deploy, install the package
 from <https://tailscale.com/download/linux>, then:

@@ -95,7 +95,7 @@ c, calls, text, left = drive(plain)
 check("all defaults: installs", c is not None and calls == ["check", "install"] and not left, text[-600:])
 check("cards by number", c and [c["WAN_MAC"], c["LAN_MAC"], c["MGMT_MAC"]] == [x[1] for x in CARDS])
 check("result satisfies render.py", c and w.verdict(c) is None)
-check("next steps name the WAN MAC", "DHCPS-fixed, MAC 02:aa:00:00:00:01" in text)
+check("next steps name the WAN MAC", "for MAC 02:aa:00:00:00:01" in text)
 check("config.env is private", w.CONF.stat().st_mode & 0o777 == 0o600)
 
 c, calls, text, _ = drive(NICS + NAMES + GW + ["n", "40", "10.40.0.1/24", "", "", "", "", "", "", "", "", "", ""]
@@ -143,7 +143,7 @@ check("WiFi as WAN, Ethernet as plain LAN", c and c["WAN_TYPE"] == "wifi" and c[
 at_lan = text.split("Port to your network")[0].split("Port to the internet")[-1]
 check("the LAN question shows the ports again, WAN marked", "wlp2s0" in at_lan and "chosen as WAN" in at_lan
       and "eno1" in at_lan, at_lan)
-check("the WiFi network's own router is found and used", c and c["ATT_GW_IP"] == "192.168.77.1"
+check("the WiFi network's own router is found and used", c and c["ISP_GW_IP"] == "192.168.77.1"
       and "Address of the WiFi network's router [192.168.77.1]" in text)
 LEASE = None
 _, _, text2, _ = drive(["1", "2", "1", "correct horse", "", ""] + NAMES + ["192.168.78.1"] + VLANS + HOSTS + VPN + ALERTS + IPS + END, cards=WIFI)
@@ -159,7 +159,7 @@ check("someone else's or a broken offer is ignored", w.wifi.offer(bytes(rep), b"
       and all(w.wifi.offer(bytes(rep[:n]), xid) is None for n in range(270)))
 check("wrong passwords are caught", "8 to 63" in text and "refused" in text and "Company logins" in text)
 check("password is nowhere in the output or config.env", "correct horse" not in text + w.CONF.read_text())
-check("next steps fit the test setup", "Unplug the LAN port" in text and "DHCPS-fixed" not in text)
+check("next steps fit the test setup", "Unplug the LAN port" in text and "bridge mode" not in text)
 conf = w.wifi.conf(b'a"\n}', "wpa2/wpa3", 'p"}\\wd12', "US")
 check("name and password cannot break the config", conf.count("}") == 1 and conf.count('"') == 0)
 check("WPA2 key matches the standard's test vector", "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e"

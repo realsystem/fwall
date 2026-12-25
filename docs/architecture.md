@@ -81,12 +81,13 @@ Unbound about 700 MB with a full cache, Vector 512 MB.
 
 ## IPv6
 
-The AT&T gateway receives a /60 but delegates single /64s, one per request. `systemd-networkd` makes
-one request per interface, so one VLAN can have IPv6, and that is Main. The other VLANs are IPv4
+Many ISP gateways receive a larger block but delegate single /64s, one per request. `systemd-networkd`
+makes one request per interface, so one VLAN can have IPv6, and that is Main. The other VLANs are IPv4
 only, which also keeps IoT simpler to contain. Several /64s would need another DHCPv6 client (for
 example `dhcpcd` with several `ia_pd` lines) running beside networkd.
 
-AT&T Fiber is plain 1500-byte Ethernet without PPPoE. MSS clamping is on because of WireGuard.
+The WAN port expects plain 1500-byte Ethernet with DHCP. PPPoE is not supported. MSS clamping is on because
+of WireGuard.
 
 ## WiFi as WAN
 
@@ -98,7 +99,7 @@ WAN card is not a WiFi card, for example between a deploy and the reboot that re
 `LAN_UNTAGGED_MAIN=yes` moves Main from `lan0.10` to `lan0` itself. It also opens SSH (keys only) to all of
 Main, because such a machine may have neither an OOB network nor an emergency port.
 
-`ATT_GW_IP` matters more here: it is the only private address the firewall accepts on the WAN side.
+`ISP_GW_IP` matters more here: it is the only private address the firewall accepts on the WAN side.
 
 ## Threat feeds: what changed
 

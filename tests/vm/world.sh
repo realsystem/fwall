@@ -1,5 +1,5 @@
 #!/bin/bash
-# PID 1 of the second VM: the AT&T gateway, "the internet" and clients in all
+# PID 1 of the second VM: the ISP gateway, "the internet" and clients in all
 # four VLANs, each in its own network namespace.
 mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev 2>/dev/null
 mkdir -p /dev/pts; mount -t devpts x /dev/pts; mount -t tmpfs t /run; mkdir -p /run/sshd /run/netns
@@ -9,7 +9,7 @@ nic() { for n in /sys/class/net/*; do [ "$(cat "$n/address")" = "$1" ] && basena
 ip link set lo up
 C=$(nic 52:54:00:00:01:03); ip addr add 10.0.2.15/24 dev "$C"; ip link set "$C" up
 
-# --- AT&T side: 1.1.1.1 and friends are fake servers inside this VM ---
+# --- ISP side: 1.1.1.1 and friends are fake servers inside this VM ---
 ip netns add isp; ip link set "$(nic 52:54:00:00:01:01)" netns isp name wan
 I="ip netns exec isp"; $I sysctl -qw net.ipv6.conf.all.forwarding=1 net.ipv4.ip_forward=1
 $I ip link set lo up; $I ip link set wan up

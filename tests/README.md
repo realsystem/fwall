@@ -4,7 +4,7 @@
 `render_test.py` (bad settings are refused) and `configure_test.py` (the `setup` dialog, with scripted answers).
 
 The **VM lab** boots the router image, made by the real `install.sh`, and a second VM that plays the
-AT&T gateway, the internet and a client in each VLAN:
+ISP gateway, the internet and a client in each VLAN:
 
 ```bash
 sudo tests/vm/build.sh /srv/fwall-lab     # VECTOR_DEB=/path/to.deb installs Vector from a file
@@ -18,6 +18,6 @@ dialog. It reconfigures the router, so build fresh images before and after.
 
 KVM is used when available. Without it, allow a few minutes for booting.
 
-Not covered by the lab: real `ixgbe`/`igc` hardware, throughput, a real AT&T gateway, recursion to the real
+Not covered by the lab: real `ixgbe`/`igc` hardware, throughput, a real ISP gateway, recursion to the real
 DNS root, the full rule set, and the OISF PPA (the lab uses Ubuntu's Suricata 8.0.3). The README has a
 table of what has been tried on real hardware. Also not covered: going from the WiFi test back to cables.

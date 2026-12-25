@@ -17,6 +17,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent
 # Settings that came later. A config.env without them keeps its old meaning.
 DEFAULTS = {"WAN_TYPE": "ethernet", "LAN_UNTAGGED_MAIN": "no"}
+# Old name: new name. Old config files keep working.
+RENAMED = {"ATT_GW_IP": "ISP_GW_IP"}
 ZONES = ("MAIN", "LAB", "IOT", "OOB")
 OPTIONAL = {"MGMT_MAC", "WEBHOOK_URL", "ADMIN_IPS", "WG_ADMIN_IPS"}
 MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
@@ -45,6 +47,9 @@ def load(path):
 
 
 def derive(c, example):
+    for old, new in RENAMED.items():
+        if old in c:
+            c.setdefault(new, c.pop(old))
     for k, v in DEFAULTS.items():
         c.setdefault(k, v)
     missing = [k for k in example if k not in c]
@@ -106,7 +111,7 @@ def derive(c, example):
             c[f"{z}_IF"] = f"{c['LAN_SFP_IF']}.{c[f'{z}_VLAN']}"
         if c["LAN_UNTAGGED_MAIN"] == "yes":
             c["MAIN_IF"] = c["LAN_SFP_IF"]
-        att = ip.IPv4Address(c["ATT_GW_IP"])
+        isp = ip.IPv4Address(c["ISP_GW_IP"])
         hosts = {k: ip.IPv4Address(c[k]) for k in ("NVR_IP", "SIEM_SERVER_IP", "PROMETHEUS_IP")}
         for key, zone in (("ADMIN_IPS", "MAIN"), ("WG_ADMIN_IPS", "WG")):
             for a in filter(None, c[key].split(",")):
@@ -125,7 +130,7 @@ def derive(c, example):
     if len({c[f"{z}_VLAN"] for z in ZONES}) != len(ZONES):
         die("VLAN IDs must be unique")
     everything = list(nets.items()) + [("emergency port", ip.IPv4Network("192.168.254.0/24")),
-                                       ("AT&T gateway", ip.IPv4Network(f"{att}/24", strict=False))]
+                                       ("ISP gateway", ip.IPv4Network(f"{isp}/24", strict=False))]
     for n, (za, a) in enumerate(everything):
         if za in nets and not a.is_private:
             die(f"{za} network {a} is not private")

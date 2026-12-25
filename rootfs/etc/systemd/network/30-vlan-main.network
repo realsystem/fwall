@@ -10,7 +10,7 @@ ConfigureWithoutCarrier=yes
 IgnoreCarrierLoss=yes
 LLMNR=no
 MulticastDNS=no
-# Announce the delegated /64. With no prefix from AT&T, no RA prefix is sent.
+# Announce the delegated /64. With no prefix from the ISP, no RA prefix is sent.
 IPv6SendRA=yes
 DHCPPrefixDelegation=yes
 IPv6AcceptRA=no
