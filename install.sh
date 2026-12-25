@@ -84,6 +84,10 @@ preflight() {
 	# SKIP_HW_CHECK=1 is for preparing a disk image on another machine.
 	if [ -z "${SKIP_HW_CHECK:-}" ]; then
 		check_nics
+		if [ "$(get WAN_TYPE)" = wifi ] && ! systemd-creds decrypt --name=wifi.conf /etc/fwall/wifi.cred - >/dev/null 2>&1; then
+			problem "WAN_TYPE=wifi, but this machine has no usable WiFi password stored" \
+				"Choose the network and enter it:   sudo ./install.sh setup"
+		fi
 		local c cpus; cpus=$(nproc --all)
 		for c in $(get SURICATA_CPUS | tr , ' '); do
 			[ "$c" -lt "$cpus" ] || problem "SURICATA_CPUS: there is no core $c, this CPU has 0 to $((cpus - 1))" \
@@ -120,6 +124,7 @@ packages() {
 	local list=(nftables suricata unbound unbound-anchor dns-root-data kea-dhcp4-server
 		chrony wireguard-tools prometheus-node-exporter ethtool conntrack tcpdump curl jq python3
 		iputils-ping bind9-dnsutils ca-certificates logrotate tzdata openssh-server unattended-upgrades intel-microcode sudo)
+	if [ "$(get WAN_TYPE)" = wifi ]; then list+=(wpasupplicant iw rfkill wireless-regdb); fi
 	apt-get install -y -q --no-install-recommends "${list[@]}"
 	# The PPA package already contains suricata-update; Ubuntu's does not.
 	command -v suricata-update >/dev/null || apt-get install -y -q --no-install-recommends suricata-update
@@ -148,8 +153,12 @@ validate() {
 	# user cannot do, so test as that user. Also, Kea checks its socket directory.
 	install -d -m 0750 -o _kea -g _kea /run/kea /run/lock/kea
 	install -m 0644 $B/etc/kea/kea-dhcp4.conf /etc/kea/.fwall-candidate.conf
-	# Before the first boot the VLAN interfaces do not exist, and Kea insists.
-	[ -e "/sys/class/net/$(get LAN_SFP_IF).$(get MAIN_VLAN)" ] ||
+	# An interface that this config is about to create does not exist yet, and Kea insists.
+	local d missing=
+	for d in $(sed -n 's/^ *"interfaces": \[\(.*\)\].*/\1/p' $B/etc/kea/kea-dhcp4.conf | tr -d '",'); do
+		[ -e "/sys/class/net/$d" ] || missing=1
+	done
+	[ -z "$missing" ] ||
 		sed -i 's/^\( *\)"interfaces": .*/\1"interfaces": [ ],/' /etc/kea/.fwall-candidate.conf
 	setpriv --reuid=_kea --regid=_kea --clear-groups kea-dhcp4 -t /etc/kea/.fwall-candidate.conf >"$t/kea" 2>&1 || { cat "$t/kea"; rm -f /etc/kea/.fwall-candidate.conf; die "kea"; }
 	rm -f /etc/kea/.fwall-candidate.conf
@@ -208,6 +217,7 @@ enable_units() {
 		prometheus-node-exporter fwall-responder fwall-nfq-watchdog fwall-netpending \
 		fwall-{health,metrics,logrotate,blocklist,rules}.timer \
 		"fwall-offload@$(get WAN_IF)" "fwall-offload@$(get LAN_SFP_IF)" serial-getty@ttyS0
+	if [ "$(get WAN_TYPE)" = wifi ]; then systemctl enable fwall-wifi; fi
 }
 
 finish_files() {
@@ -272,7 +282,9 @@ deploy)
 	identity; hostname "$(get HOSTNAME)"
 	enable_units 2>/dev/null
 	say "changed files:"; sed 's/^/    /' "$bk/changed"
-	if grep -q '\.link$' "$bk/changed"; then update-initramfs -u; echo "    .link files changed: takes effect after a reboot"; fi
+	if grep -q '\.link$' "$bk/changed"; then update-initramfs -u
+		echo "    Network cards changed: takes effect after a reboot. If a network change is also"
+		echo "    pending, confirm it first: an unconfirmed one is undone at boot."; fi
 	if diff -rq /etc/nftables.d $STAGED/nftables.d >/dev/null && cmp -s /etc/nftables.conf $STAGED/nftables.conf; then
 		say "firewall unchanged"
 	else

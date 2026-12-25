@@ -51,6 +51,10 @@ restart_changed() {
 	# A network change moves the addresses these two serve.
 	changed "^etc/unbound|unbound.service|$NET" && try systemctl restart unbound
 	changed "^etc/kea|kea-dhcp4-server.service|$NET" && try systemctl restart kea-dhcp4-server
+	if changed 'fwall-wifi.service'; then
+		if [ -e /etc/systemd/system/fwall-wifi.service ]; then try systemctl restart fwall-wifi
+		else systemctl stop fwall-wifi 2>/dev/null; find /etc/systemd/system -name fwall-wifi.service -type l -delete; fi
+	fi
 	changed '^etc/chrony' && try systemctl restart chrony
 	changed '^etc/ssh/' && try systemctl reload-or-restart ssh
 	changed '^etc/vector|vector.service' && try systemctl restart vector

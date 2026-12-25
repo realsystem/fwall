@@ -1,5 +1,11 @@
+#@if !LAN_UNTAGGED_MAIN
 # The trunk carries tagged VLANs only. Untagged frames have no address here and
 # are dropped by the firewall.
+#@endif
+#@if LAN_UNTAGGED_MAIN
+# Main is untagged on this port, so this file also holds what 30-vlan-main.network
+# has otherwise. The other VLANs are tagged.
+#@endif
 [Match]
 Name=<LAN_SFP_IF>
 
@@ -7,12 +13,39 @@ Name=<LAN_SFP_IF>
 RequiredForOnline=no
 
 [Network]
+#@if !LAN_UNTAGGED_MAIN
 VLAN=<MAIN_IF>
+#@endif
 VLAN=<LAB_IF>
 VLAN=<IOT_IF>
 VLAN=<OOB_IF>
-LinkLocalAddressing=no
-IPv6AcceptRA=no
 LLDP=yes
 EmitLLDP=nearest-bridge
 ConfigureWithoutCarrier=yes
+#@if !LAN_UNTAGGED_MAIN
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+#@endif
+#@if LAN_UNTAGGED_MAIN
+Address=<MAIN_GW_CIDR>
+# Keep the address without link, so DNS, DHCP and SSH stay bound while the
+# switch reboots.
+IgnoreCarrierLoss=yes
+LLMNR=no
+MulticastDNS=no
+# Announce the delegated /64. With no prefix from AT&T, no RA prefix is sent.
+IPv6SendRA=yes
+DHCPPrefixDelegation=yes
+IPv6AcceptRA=no
+
+[DHCPPrefixDelegation]
+UplinkInterface=<WAN_IF>
+SubnetId=0
+Announce=yes
+Token=::1
+
+[IPv6SendRA]
+# Clients use the DHCPv4-provided resolver, which also answers AAAA queries.
+EmitDNS=no
+RouterLifetimeSec=1800
+#@endif

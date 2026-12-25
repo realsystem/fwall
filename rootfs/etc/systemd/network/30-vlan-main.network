@@ -1,3 +1,4 @@
+#@if !LAN_UNTAGGED_MAIN
 [Match]
 Name=<MAIN_IF>
 
@@ -24,3 +25,4 @@ Token=::1
 # Clients use the DHCPv4-provided resolver, which also answers AAAA queries.
 EmitDNS=no
 RouterLifetimeSec=1800
+#@endif

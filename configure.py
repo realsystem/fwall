@@ -7,6 +7,7 @@ current config.env supplies the defaults. render.py stays the only judge of what
 is valid.
 """
 import ipaddress as ip
+import getpass
 import json
 import os
 import pathlib
@@ -19,6 +20,7 @@ import time
 import urllib.request
 
 import render
+import wifi
 
 ROOT = pathlib.Path(__file__).resolve().parent
 CONF = ROOT / "config.env"
@@ -138,6 +140,15 @@ def nics():
     return found
 
 
+def router_now():
+    """The current default gateway if private: with the AT&T gateway as router, that is it."""
+    m = re.search(r"default via (\S+)", out("ip", "-4", "route", "show", "default"))
+    try:
+        return m[1] if m and ip.IPv4Address(m[1]).is_private else ""
+    except ValueError:
+        return ""
+
+
 def my_address():
     # Over SSH, the address that evidently works. Sudo may have removed the variable.
     ssh = os.environ.get("SSH_CONNECTION", "").split()
@@ -173,7 +184,8 @@ def s_nics(c, fresh):
     def show():
         cards[:] = nics()
         for i, (name, mac, drv, link, used) in enumerate(cards, 1):
-            say(f"    {i}  {name:10} {mac}  {drv:10} {link}{'   <- in use now' if used else ''}")
+            say(f"    {i}  {name:10} {mac}  {'WiFi' if wifi.is_wifi(name) else 'Ethernet':8}  {drv:10} "
+                f"{link}{'   <- in use now' if used else ''}")
     show()
     if len(cards) < 2:
         raise SystemExit(f"This machine has {len(cards)} usable network card(s). A router needs two, "
@@ -182,6 +194,9 @@ def s_nics(c, fresh):
 
     def pick(key, text, optional=False):
         now = next((str(i) for i, n in enumerate(cards, 1) if n[1] == c[key] and n[1] not in taken), "")
+        wired = [str(i) for i, n in enumerate(cards, 1) if n[1] not in taken and not wifi.is_wifi(n[0])]
+        if key == "LAN_MAC" and not now and len(wired) == 1:
+            now = wired[0]
         while True:
             a = ask(text, now or ("none" if optional else "")).lower()
             if a == "r":
@@ -199,14 +214,28 @@ def s_nics(c, fresh):
                 if mac in taken:
                     say(f"    That one is already {taken[mac]}.")
                     continue
+                if key != "WAN_MAC" and wifi.is_wifi(cards[int(a) - 1][0]):
+                    say("    WiFi works only as WAN here. This port needs a cable.")
+                    continue
                 taken[mac] = key[:-4]
                 c[key] = mac
                 return
             else:
                 say(f"    A number from 1 to {len(cards)}, 'b <number>' or 'r'.")
-    pick("WAN_MAC", "Port to the AT&T gateway (WAN)")
-    pick("LAN_MAC", "Port to the switch (10GbE trunk)")
-    if len(cards) > 2:
+    pick("WAN_MAC", "Port to the internet (WAN): the AT&T gateway, or a WiFi card for a test")
+    wan = next(n for n in cards if n[1] == c["WAN_MAC"])
+    c["WAN_TYPE"] = "wifi" if wifi.is_wifi(wan[0]) else "ethernet"
+    if c["WAN_TYPE"] == "wifi":
+        ask_wifi(c, wan)
+    else:
+        JOIN.clear()
+    pick("LAN_MAC", "Port to your network (LAN)")
+    say("  What is at the other end of the LAN cable?",
+        "    1  a switch port set up as a trunk, with all VLANs tagged",
+        "    2  a computer or a plain switch, no VLANs: simple, good for a test")
+    c["LAN_UNTAGGED_MAIN"] = "yes" if ask("1 or 2", "2" if c["LAN_UNTAGGED_MAIN"] == "yes" or
+                                          (fresh and c["WAN_TYPE"] == "wifi") else "1", pattern("[12]", "1 or 2")) == "2" else "no"
+    if sum(not wifi.is_wifi(n[0]) for n in cards) > (1 if c["WAN_TYPE"] == "wifi" else 2):
         say("  A spare port as emergency access: SSH works there even if the switch or VLANs break.")
         pick("MGMT_MAC", "Emergency port, or 'none'", optional=True)
     else:
@@ -215,10 +244,79 @@ def s_nics(c, fresh):
         say("  No emergency port: if the switch or the VLANs break, you need a monitor or serial console.")
 
 
-def s_names(c, fresh):
-    if fresh:
-        c["TIMEZONE"] = out("timedatectl", "show", "-p", "Timezone", "--value").strip() or c["TIMEZONE"]
+# The accepted WiFi network, kept in memory until the summary is accepted.
+JOIN = {}
 
+
+def ask_wifi(c, card):
+    """Pick a network, ask for its password, prove it, remember it in JOIN."""
+    dev, busy = card[0], card[4]
+    missing = [pkg for tool, pkg in wifi.TOOLS.items() if not shutil.which(tool)]
+    if missing:
+        say("  Installing the WiFi tools: " + " ".join(missing))
+        if subprocess.run(["apt-get", "install", "-y", "-q", "--no-install-recommends", *missing, "wireless-regdb"],
+                          stdout=subprocess.DEVNULL).returncode:
+            raise SystemExit("That failed. Try:  sudo apt update && sudo apt install -y " + " ".join(missing))
+    if wifi.CRED.exists() and not JOIN and not yes("A WiFi network is already stored. Choose another?", False):
+        return
+    found = []
+
+    def show():
+        say("  Scanning ...")
+        rows, err = wifi.scan(dev)
+        found[:] = rows
+        if err:
+            say(f"    The scan failed: {err}")
+        for i, (ssid, sig, band, sec) in enumerate(found, 1):
+            bars = "strong" if sig > -60 else "medium" if sig > -72 else "weak"
+            say(f"    {i:2}  {wifi.show(ssid):32}  {bars:6}  {band:>3} GHz  {sec}")
+        if not found:
+            say("    No networks seen.")
+    show()
+    while True:
+        a = ask("Which WiFi network? A number, 'r' to scan again, 'h' for a hidden one").lower()
+        if a == "r":
+            show()
+            continue
+        if a == "h":
+            ssid = ask("Exact network name").encode()
+            if len(ssid) > 32:
+                say("    A name has at most 32 bytes.")
+                continue
+            sec = ask("Security: wpa2, wpa3 or open", "wpa2", pattern("wpa2|wpa3|open", "wpa2, wpa3 or open"))
+        elif a.isdecimal() and 1 <= int(a) <= len(found):
+            ssid, _, _, sec = found[int(a) - 1]
+        else:
+            say("    A number from the list, 'r' or 'h'.")
+            continue
+        if sec == "unsupported":
+            say("    Company logins (802.1X), WEP and old WPA are not supported. Choose another.")
+            continue
+        if sec == "open":
+            if not yes("This network has no password: everyone nearby can read what is not encrypted. Use it?", False):
+                continue
+            pw = ""
+        else:
+            pw = getpass.getpass(f"  Password for {wifi.show(ssid)} (not shown): ")
+            if why := wifi.check_password(sec, pw):
+                say(f"    {why}")
+                continue
+        text = wifi.conf(ssid, sec, pw, wifi.country(c["TIMEZONE"]))
+        if busy:
+            say("  This card carries your current connection, so the password is not tested now.")
+        else:
+            say("  Trying it, up to 40 seconds ...")
+            if why := wifi.try_join(dev, text):
+                say(f"    {why}")
+                if not yes("Use it anyway?", False):
+                    continue
+            else:
+                say("    Connected. The password works.")
+        JOIN.update(text=text, name=wifi.show(ssid))
+        return
+
+
+def s_names(c, fresh):
     def zone(a):
         if not re.fullmatch(r"[A-Za-z0-9_+/-]+", a) or not pathlib.Path("/usr/share/zoneinfo", a).is_file():
             raise ValueError("No such time zone. List them with: timedatectl list-timezones")
@@ -283,7 +381,12 @@ def s_hosts(c, fresh):
 
 
 def s_gateway(c, fresh):
-    c["ATT_GW_IP"] = ask("Address of the AT&T gateway's own web page", c["ATT_GW_IP"], address())
+    if c["WAN_TYPE"] == "wifi":
+        say("With WiFi as WAN this is the router of that WiFi network. Its private address must be",
+            "known, because the firewall drops all other private addresses on the WAN side.")
+        c["ATT_GW_IP"] = ask("Address of the WiFi network's router", fresh and router_now() or c["ATT_GW_IP"], address())
+        return
+    c["ATT_GW_IP"] = ask("Address of the AT&T gateway's own web page", fresh and router_now() or c["ATT_GW_IP"], address())
 
 
 def s_vpn(c, fresh):
@@ -332,9 +435,9 @@ def s_ips(c, fresh):
                                       c["IPS_EAST_WEST"] == "yes") else "no"
 
 
-SECTIONS = [("Network cards", s_nics, ("WAN_MAC", "LAN_MAC", "MGMT_MAC")),
+SECTIONS = [("Network cards", s_nics, ("WAN_TYPE", "WAN_MAC", "LAN_MAC", "LAN_UNTAGGED_MAIN", "MGMT_MAC")),
             ("Names", s_names, ("HOSTNAME", "DOMAIN", "TIMEZONE")),
-            ("AT&T gateway", s_gateway, ("ATT_GW_IP",)),
+            ("Upstream router", s_gateway, ("ATT_GW_IP",)),
             ("VLANs", s_vlans, tuple(f"{z}_{k}" for z in ZONES for k in ("VLAN", "GW_CIDR", "POOL"))),
             ("Special machines", s_hosts, ("ADMIN_IPS", "NVR_IP", "SIEM_SERVER_IP", "SIEM_TYPE", "SIEM_PORT",
                                            "PROMETHEUS_IP")),
@@ -443,8 +546,11 @@ def start():
     c = render.load(EXAMPLE)
     if not CONF.exists():
         c["MGMT_MAC"] = ""
+        c["TIMEZONE"] = out("timedatectl", "show", "-p", "Timezone", "--value").strip() or c["TIMEZONE"]
         return c, True
     old = render.load(CONF)
+    for k, v in render.DEFAULTS.items():
+        old.setdefault(k, v)
     unknown = [k for k in old if k not in c]
     if unknown:
         say("Ignoring unknown settings in config.env: " + ", ".join(unknown))
@@ -480,6 +586,8 @@ def summary(c):
             if k == "WEBHOOK_URL" and c[k]:
                 shown = "/".join(c[k].split("/")[:3]) + "/..."   # the path is a secret
             say(f"     {k:18} {shown}")
+            if k == "WAN_TYPE" and c[k] == "wifi":
+                say(f"     {'(network)':18} {JOIN.get('name', 'the stored one')}, password hidden")
 
 
 def write(c):
@@ -505,6 +613,8 @@ def install(*args):
 
 
 def next_steps(c):
+    if c["WAN_TYPE"] == "wifi" or c["LAN_UNTAGGED_MAIN"] == "yes":
+        return test_steps(c)
     vlans = ",".join(c[z + "_VLAN"] for z in ZONES)
     say("", "=== What is left, in this order " + "=" * 35,
         "Details for each step are in docs/runbook.md, sections 4 to 7.",
@@ -518,6 +628,24 @@ def next_steps(c):
         f"6. Give your admin computer the fixed address {c['ADMIN_IPS'].split(',')[0] or '(none set)'}.")
     if c["WG_ENABLE"] == "yes":
         say("7. VPN devices:  sudo fwall-wg add <name> <tunnel-ip> <your-public-name>")
+
+
+def test_steps(c):
+    gw = str(ip.IPv4Interface(c["MAIN_GW_CIDR"]).ip)
+    flat = c["LAN_UNTAGGED_MAIN"] == "yes"
+    say("", "=== What is left " + "=" * 50,
+        "AFTER THE REBOOT THIS MACHINE'S ADDRESS CHANGES, and its LAN port hands out addresses by DHCP.",
+        "1. Unplug the LAN port from your home network first. Two DHCP servers on it would disturb everyone.",
+        "2. Reboot:  sudo reboot",
+        "3. " + ("Connect a computer (or a plain switch) to the LAN port. It gets its address by itself." if flat else
+                 f"Connect the switch trunk. A computer in VLAN {c['MAIN_VLAN']} gets its address by itself."),
+        "   Turn off that computer's own WiFi, so that it really uses the router.",
+        f"4. Log in:  ssh <user>@{gw}" + ("" if flat else f"   (only from {c['ADMIN_IPS'] or 'OOB'})"),
+        "5. Check:   ip -br a show " + c["WAN_IF"] + "      has an address from " +
+        ("the WiFi network" if c["WAN_TYPE"] == "wifi" else "the AT&T gateway"),
+        "            sudo fwall-fw status       says: boot state: ok",
+        "   and browse from the computer. No luck? At the console:  journalctl -u fwall-wifi -b",
+        "When the real cards are in:  sudo ./install.sh setup   (section 1), then deploy and reboot.")
 
 
 def main():
@@ -537,6 +665,8 @@ def main():
         lost = [k for k in ("WAN_MAC", "LAN_MAC", "MGMT_MAC") if c[k] and c[k].lower() not in cards]
         if lost:
             problem = problem or f"{', '.join(lost)}: no such network card in this machine (section 1)"
+        if c["WAN_TYPE"] == "wifi" and not JOIN and not wifi.CRED.exists():
+            problem = problem or "no WiFi network chosen (section 1)"
         if problem:
             say("", f"NOT READY: {problem}")
         a = input("\nNumber to change a section" + ("" if problem else ", Enter to save") + ", q to quit: ").strip()
@@ -551,6 +681,12 @@ def main():
     user, keys = ssh_key()
     say()
     write(c)
+    if JOIN:
+        wifi.store(JOIN["text"])
+        say("  WiFi password stored, encrypted for this machine: /etc/fwall/wifi.cred")
+    elif c["WAN_TYPE"] != "wifi" and wifi.CRED.exists():
+        wifi.CRED.unlink()
+        say("  Removed the stored WiFi password.")
     if keys:
         add_keys(user, keys)
     say("", "--- Check " + "-" * 57)
@@ -562,7 +698,10 @@ def main():
         say("This machine already runs fwall. `deploy` applies the new settings now.",
             "Network changes revert after 120 s unless you confirm them from a new login.")
         if yes("Deploy now?", False):
-            sys.exit(0 if install("deploy") else 1)
+            good = install("deploy")
+            if good and JOIN:
+                subprocess.run(["systemctl", "restart", "fwall-wifi"])
+            sys.exit(0 if good else 1)
         say("Later:  sudo ./install.sh deploy")
         return
     say("Test the key first. In a NEW terminal on your computer:",

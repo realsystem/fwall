@@ -43,7 +43,9 @@ refuses missing, unknown, overlapping or malformed values.
 |---|---|---|
 | `<HOSTNAME>` `<DOMAIN>` `<TIMEZONE>` | `fwall` `home.arpa` `America/Los_Angeles` | Identity and local DNS zone |
 | `<WAN_IF>` / `<WAN_MAC>` | `wan0` | Port to the AT&T gateway, pinned by MAC |
+| `<WAN_TYPE>` | `ethernet` | `wifi` joins a WiFi network as WAN, for a test |
 | `<LAN_SFP_IF>` / `<LAN_MAC>` | `lan0` | 10GbE trunk to the switch, pinned by MAC |
+| `<LAN_UNTAGGED_MAIN>` | `no` | `yes`: Main is untagged on the LAN port, so a PC or plain switch works |
 | `<MGMT_MAC>` | empty | Spare copper port as emergency console. **Recommended** |
 | `<ATT_GW_IP>` | `192.168.1.254` | AT&T gateway's own page, reachable from Main |
 | `<MAIN_VLAN>` `<LAB_VLAN>` `<IOT_VLAN>` `<OOB_VLAN>` | `10` `20` `30` `99` | VLAN IDs |
@@ -98,7 +100,7 @@ Replies to allowed connections always pass. `tests/vm/matrix.py` checks this tab
 
 | Path | Content |
 |---|---|
-| `config.env.example`, `configure.py`, `render.py`, `install.sh` | Settings, guided setup, templating, installation |
+| `config.env.example`, `configure.py`, `wifi.py`, `render.py`, `install.sh` | Settings, guided setup, templating, installation |
 | `rootfs/` | Every file as it lands on the router |
 | `server/` | Prometheus scrape config and alert rules |
 | `docs/architecture.md` | Design decisions, including NFQUEUE versus AF_PACKET |

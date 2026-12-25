@@ -1,6 +1,8 @@
+#@if !LAN_UNTAGGED_MAIN
 [NetDev]
 Name=<MAIN_IF>
 Kind=vlan
 
 [VLAN]
 Id=<MAIN_VLAN>
+#@endif

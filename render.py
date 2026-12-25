@@ -15,6 +15,8 @@ import shutil
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
+# Settings that came later. A config.env without them keeps its old meaning.
+DEFAULTS = {"WAN_TYPE": "ethernet", "LAN_UNTAGGED_MAIN": "no"}
 ZONES = ("MAIN", "LAB", "IOT", "OOB")
 OPTIONAL = {"MGMT_MAC", "WEBHOOK_URL", "ADMIN_IPS", "WG_ADMIN_IPS"}
 MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
@@ -43,6 +45,8 @@ def load(path):
 
 
 def derive(c, example):
+    for k, v in DEFAULTS.items():
+        c.setdefault(k, v)
     missing = [k for k in example if k not in c]
     if missing:
         die("missing keys: " + ", ".join(missing))
@@ -63,7 +67,7 @@ def derive(c, example):
     for k in ("WAN_IF", "LAN_SFP_IF"):
         if not re.match(r"^[a-z][a-z0-9]{1,9}$", c[k]):
             die(f"{k}: use a short lower-case name")
-    for k in ("WG_ENABLE", "TAILSCALE_ENABLE", "IPS_EAST_WEST"):
+    for k in ("WG_ENABLE", "TAILSCALE_ENABLE", "IPS_EAST_WEST", "LAN_UNTAGGED_MAIN"):
         if c[k] not in ("yes", "no"):
             die(f"{k} must be yes or no")
     for k, pat in (("HOSTNAME", r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"), ("DOMAIN", r"[a-z0-9-]+(\.[a-z0-9-]+)*"),
@@ -75,6 +79,8 @@ def derive(c, example):
     for k in ("WG_PORT", "SIEM_PORT"):
         if not re.fullmatch(r"[0-9]{1,5}", c[k]) or not 1 <= int(c[k]) <= 65535:
             die(f"{k} is not a port number")
+    if c["WAN_TYPE"] not in ("ethernet", "wifi"):
+        die("WAN_TYPE must be ethernet or wifi")
     if c["SIEM_TYPE"] not in ("loki", "opensearch"):
         die("SIEM_TYPE must be loki or opensearch")
     if c["SURICATA_SOURCE"] not in ("ppa", "archive"):
@@ -98,6 +104,8 @@ def derive(c, example):
             if not 2 <= int(c[f"{z}_VLAN"]) <= 4094:
                 die(f"{z}_VLAN out of range")
             c[f"{z}_IF"] = f"{c['LAN_SFP_IF']}.{c[f'{z}_VLAN']}"
+        if c["LAN_UNTAGGED_MAIN"] == "yes":
+            c["MAIN_IF"] = c["LAN_SFP_IF"]
         att = ip.IPv4Address(c["ATT_GW_IP"])
         hosts = {k: ip.IPv4Address(c[k]) for k in ("NVR_IP", "SIEM_SERVER_IP", "PROMETHEUS_IP")}
         for key, zone in (("ADMIN_IPS", "MAIN"), ("WG_ADMIN_IPS", "WG")):

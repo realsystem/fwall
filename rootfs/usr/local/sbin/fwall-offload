@@ -14,5 +14,9 @@ for q in rx tx; do
 	[[ ${max:-} =~ ^[0-9]+$ ]] && ethtool -G "$dev" "$q" "$max" 2>/dev/null
 done
 left=$(ethtool -k "$dev" | grep -E '^(generic-receive|large-receive|tcp-segmentation|generic-segmentation)-offload: on')
+# Some WiFi and USB drivers cannot turn one off. That is no reason for a failed unit.
+fixed=$(grep -F '[fixed]' <<<"$left"); left=$(grep -vF '[fixed]' <<<"$left")
+[ -z "$fixed" ] || echo "$dev: the driver cannot turn off: $fixed"
 if [ -n "$left" ]; then echo "$dev: still on: $left" >&2; exit 1; fi
-echo "$dev: gro lro tso gso are off"
+[ -n "$fixed" ] || echo "$dev: gro lro tso gso are off"
+exit 0

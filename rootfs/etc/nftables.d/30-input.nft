@@ -56,6 +56,10 @@ table inet fwall {
 	chain in_main {
 		jump services
 		ip saddr $ADMINS tcp dport 22 accept
+#@if LAN_UNTAGGED_MAIN
+		# Without tagged VLANs there may be no OOB and no emergency port. Keys only.
+		tcp dport 22 accept
+#@endif
 		# mDNS, SSDP and similar.
 		meta pkttype { broadcast, multicast } drop
 		goto log_main

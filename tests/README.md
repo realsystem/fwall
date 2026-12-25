@@ -12,6 +12,9 @@ sudo tests/vm/test.sh  /srv/fwall-lab
 sudo tests/vm/run.sh   /srv/fwall-lab stop
 ```
 
+`tests/vm/wifi.sh /srv/fwall-lab` tests WiFi as WAN with simulated radios, through the real `setup`
+dialog. It reconfigures the router, so build fresh images before and after.
+
 KVM is used when available. Without it, allow a few minutes for booting.
 
 Not covered: real `ixgbe`/`igc` hardware, throughput, a real AT&T gateway, recursion to the real DNS

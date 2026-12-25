@@ -11,6 +11,9 @@ table inet fwall {
 		iifname "<WAN_IF>" udp sport 67 udp dport 68 accept
 		iifname "<WAN_IF>" ip6 saddr fe80::/10 udp dport 546 accept
 		ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, nd-router-advert } accept
+		iifname "<MAIN_IF>" udp dport { 53, 67, 123 } accept
+		iifname "<MAIN_IF>" tcp dport 53 accept
+		iifname "<MAIN_IF>" icmp type echo-request accept
 		iifname "<LAN_SFP_IF>.*" udp dport { 53, 67, 123 } accept
 		iifname "<LAN_SFP_IF>.*" tcp dport 53 accept
 		iifname "<LAN_SFP_IF>.*" icmp type echo-request accept

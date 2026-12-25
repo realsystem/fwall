@@ -8,9 +8,9 @@ python3 tests/configure_test.py
 # shellcheck disable=SC2046
 shellcheck -S warning -e SC1091 install.sh tests/*.sh tests/vm/*.sh $(grep -rl '^#!/bin/bash' rootfs/usr/local/sbin)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-for f in render.py configure.py $(grep -rl 'python3$' rootfs/usr/local/sbin) rootfs/usr/local/lib/fwall/*.py; do
+for f in render.py configure.py wifi.py $(grep -rl 'python3$' rootfs/usr/local/sbin) rootfs/usr/local/lib/fwall/*.py; do
 	python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f"; done
-for variant in "" "s/^SIEM_TYPE=.*/SIEM_TYPE=opensearch/;s/^TAILSCALE_ENABLE=.*/TAILSCALE_ENABLE=yes/;s/^IPS_EAST_WEST=.*/IPS_EAST_WEST=yes/;s/^WG_ENABLE=.*/WG_ENABLE=no/"; do
+for variant in "" "s/^SIEM_TYPE=.*/SIEM_TYPE=opensearch/;s/^TAILSCALE_ENABLE=.*/TAILSCALE_ENABLE=yes/;s/^IPS_EAST_WEST=.*/IPS_EAST_WEST=yes/;s/^WG_ENABLE=.*/WG_ENABLE=no/;s/^WAN_TYPE=.*/WAN_TYPE=wifi/;s/^LAN_UNTAGGED_MAIN=.*/LAN_UNTAGGED_MAIN=yes/"; do
 	sed "$variant" config.env.example >"$T/c.env"
 	./render.py "$T/c.env" "$T/b"
 	B=$T/b/rootfs/etc

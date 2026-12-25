@@ -19,7 +19,7 @@ if [ ! -e "$R/.ready" ]; then
 		linux-image-virtual initramfs-tools kmod nftables suricata suricata-update unbound unbound-anchor \
 		dns-root-data kea-dhcp4-server kea-dhcp6-server chrony wireguard-tools prometheus-node-exporter ethtool conntrack \
 		tcpdump curl jq python3 iputils-ping bind9-dnsutils logrotate openssh-server unattended-upgrades \
-		intel-microcode sudo dnsmasq-base udhcpc netcat-openbsd iperf3 systemd-resolved apparmor
+		intel-microcode sudo wpasupplicant iw rfkill wireless-regdb hostapd dnsmasq-base udhcpc netcat-openbsd iperf3 systemd-resolved apparmor
 	touch "$R/.ready"
 fi
 [ -f "$W/key" ] || ssh-keygen -q -t ed25519 -N '' -f "$W/key"
