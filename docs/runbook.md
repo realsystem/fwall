@@ -73,6 +73,23 @@ of your network until then.
 `setup` also accepts `none` for the LAN card, if it has not arrived. The router then runs, reachable over the
 management port, and serves no one.
 
+### Making the LAN port an ordinary DHCP client for a while
+
+For example to download something when no WAN card works. Until the next reboot the machine is then not a
+router: it has no firewall, forwards nothing and serves nothing. At the monitor, **with the cable unplugged**:
+
+```bash
+sudo systemctl stop kea-dhcp4-server fwall-health.timer
+sudo nft destroy table inet fwall
+sudo sysctl -w net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0
+printf '[Match]\nName=lan0\n[Network]\nDHCP=ipv4\nIPv6AcceptRA=no\n' | sudo tee /run/systemd/network/05-client.network
+sudo networkctl reload
+systemctl is-active kea-dhcp4-server      # must say: inactive
+```
+
+Then plug the cable into the existing network. **Unplug it again before `deploy` or a reboot:** both bring the
+DHCP server back.
+
 ### Trying it with WiFi as WAN
 
 For a test before the real cards arrive, a machine with one Ethernet port and a WiFi card is enough. In
