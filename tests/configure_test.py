@@ -44,7 +44,7 @@ def check(name, ok, info=""):
     print("ok  " if ok else "FAIL", name, "" if ok else info)
 
 
-def drive(answers, conf=None, cards=CARDS, installed=False):
+def drive(answers, conf=None, cards=CARDS, installed=False, keys=None):
     """Returns (config or None, install.sh calls, output, unused answers)."""
     d = pathlib.Path(tempfile.mkdtemp())
     w.CONF, w.INSTALLED = d / "config.env", d / "manifest"
@@ -70,7 +70,9 @@ def drive(answers, conf=None, cards=CARDS, installed=False):
     w.wifi.store = lambda text: w.wifi.CRED.write_text("encrypted")
     w.getpass.getpass = fake_input
     w.cores = lambda: "0"
-    w.key_files = lambda: [pathlib.Path("/home/alice/.ssh/authorized_keys")]
+    # keys: what each successive look for installed keys finds
+    looks = list(keys or [])
+    w.key_files = lambda: [pathlib.Path("/home/alice/.ssh/authorized_keys")] if not looks or looks.pop(0) else []
     w.install = lambda *a: calls.append(a[0]) or True
     builtins.input, real, tty = fake_input, builtins.input, sys.stdin
     sys.stdin = type("T", (), {"isatty": lambda s: True})()
@@ -113,6 +115,10 @@ check("bad answers are asked again", c and c["HOSTNAME"] == "gw" and c["ADMIN_IP
 
 c, calls, text, _ = drive(plain[:-1] + ["n"])
 check("no to install: saved, not installed", c and calls == ["check"])
+c, calls, text, left = drive(plain[:-2] + ["", "", "y"], keys=[0, 0, 1])
+check("Enter cannot skip a missing key, but accepts ssh-copy-id", c and calls == ["check", "install"] and not left
+      and text.count("still no key") == 1, text[-900:])
+check("leaving without a key writes nothing", drive(plain[:-2] + [""], keys=[0, 0, 0])[0] is None)
 check("Ctrl-D writes nothing", drive(NICS + NAMES)[0] is None)
 check("one card is refused", "A router needs two" in drive([], cards=CARDS[:1])[2])
 

@@ -494,11 +494,19 @@ def ssh_key():
         "    - your GitHub user name, to fetch your public keys from there, or",
         "    - the public key itself: the one line in ~/.ssh/id_ed25519.pub on your computer",
         "      (no such file? run there:  ssh-keygen -t ed25519)",
-        "    - '-' to do it later:  ssh-copy-id " + f"{user}@{my_address()}")
+        "    - or run this on your computer, then press Enter here:",
+        f"          ssh-copy-id {user}@{my_address()}")
     while True:
-        a = ask("GitHub name or public key", optional=True)
-        if not a:
+        a = input("  GitHub name, public key, or Enter after ssh-copy-id" + (" ('-' for no other key)" if have else "") + ": ").strip()
+        if a == "-" and have:
             return user, []
+        if not a:
+            now = key_files()
+            if now:
+                say("  SSH keys are installed for: " + ", ".join(f.parent.parent.name for f in now))
+                return user, []
+            say("    There is still no key on this machine, and the install needs one. Ctrl-C leaves without changes.")
+            continue
         if "PRIVATE KEY" in a:
             say("    That is a PRIVATE key. Never paste it anywhere. The public one ends in .pub.")
             continue
