@@ -21,8 +21,9 @@ sudo ./install.sh setup              # asks for every setting, checks them, offe
 # read docs/runbook.md, then reboot and move the cables
 ```
 
-`setup` shows your network cards, can add your SSH key, and changes nothing until you accept its
-summary. Run it again to change a setting. By hand instead: `cp config.env.example config.env`, edit it,
+`setup` shows your network cards, takes your SSH key, and saves nothing until you accept its summary. Run
+it again to change a setting. No spare cards yet? It can also use WiFi as WAN for a test, see
+[the runbook](docs/runbook.md#trying-it-with-wifi-as-wan). By hand instead: `cp config.env.example config.env`, edit it,
 then `sudo ./install.sh check` and `sudo ./install.sh install`.
 
 Later changes: run `setup` again, or edit the repo or `config.env`, then
@@ -33,6 +34,22 @@ sudo fwall-net confirm               # only if deploy says so: keep a network ch
 sudo fwall-fw apply                  # firewall only: live, reverts in 60 s
 sudo fwall-fw confirm                # from a NEW ssh login: keep it
 ```
+
+| `install.sh` | What it does |
+|---|---|
+| `setup` | Asks for every setting, writes `config.env`, then offers `install` or `deploy` |
+| `check` | Lists everything that needs fixing, with the commands to fix it. Installs nothing |
+| `install` | First installation. The network changes at the next reboot |
+| `deploy` | Applies changed settings to a running router |
+| `restore` | Undoes the last deploy, or the installation (then reboot) |
+
+## Status
+
+| Tested | Where |
+|---|---|
+| Firewall zones, DHCP, DNS, IPv6, IDS and IPS mode, fail-open, all rollbacks, WiFi as WAN | VM lab, `tests/vm` |
+| `setup`, WiFi join, `install`, Suricata 8 from the PPA, 53,621 Emerging Threats rules loaded, IDS self-test | A real machine with WiFi as WAN, 2026-12-24 |
+| **Not yet:** 10GbE cards, throughput, AT&T IP Passthrough, the switch commands, IPS mode with the full rule set | |
 
 ## Placeholders
 
@@ -47,7 +64,7 @@ refuses missing, unknown, overlapping or malformed values.
 | `<LAN_SFP_IF>` / `<LAN_MAC>` | `lan0` | 10GbE trunk to the switch, pinned by MAC |
 | `<LAN_UNTAGGED_MAIN>` | `no` | `yes`: Main is untagged on the LAN port, so a PC or plain switch works |
 | `<MGMT_MAC>` | empty | Spare copper port as emergency console. **Recommended** |
-| `<ATT_GW_IP>` | `192.168.1.254` | AT&T gateway's own page, reachable from Main |
+| `<ATT_GW_IP>` | `192.168.1.254` | AT&T gateway's own page, reachable from Main. With WiFi as WAN: that network's router |
 | `<MAIN_VLAN>` `<LAB_VLAN>` `<IOT_VLAN>` `<OOB_VLAN>` | `10` `20` `30` `99` | VLAN IDs |
 | `<…_GW_CIDR>` `<…_POOL>` | `10.10.10.1/24` | Router address and DHCP pool per VLAN |
 | `<ADMIN_IPS>` | `10.10.10.10,10.10.10.11` | Main hosts allowed to SSH in and reach OOB |

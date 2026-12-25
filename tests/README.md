@@ -1,6 +1,7 @@
 # Tests
 
-`tests/static.sh` lints everything and validates the configs with the real daemons (CI runs it).
+`tests/static.sh` lints everything and validates the configs with the real daemons (CI runs it). It includes
+`render_test.py` (bad settings are refused) and `configure_test.py` (the `setup` dialog, with scripted answers).
 
 The **VM lab** boots the router image, made by the real `install.sh`, and a second VM that plays the
 AT&T gateway, the internet and a client in each VLAN:
@@ -17,5 +18,6 @@ dialog. It reconfigures the router, so build fresh images before and after.
 
 KVM is used when available. Without it, allow a few minutes for booting.
 
-Not covered: real `ixgbe`/`igc` hardware, throughput, a real AT&T gateway, recursion to the real DNS
-root, and the OISF PPA (the lab uses Ubuntu's Suricata 8.0.3).
+Not covered by the lab: real `ixgbe`/`igc` hardware, throughput, a real AT&T gateway, recursion to the real
+DNS root, the full rule set, and the OISF PPA (the lab uses Ubuntu's Suricata 8.0.3). The README has a
+table of what has been tried on real hardware. Also not covered: going from the WiFi test back to cables.

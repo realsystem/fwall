@@ -20,7 +20,7 @@ Ubuntu Server 26.04 LTS, minimized, whole NVMe disk, OpenSSH on, no snaps. Then:
 - [ ] Install your SSH **public key** for your user. The installer stops without one, because it turns
       password logins off. From your computer: `ssh-copy-id you@<router>`.
 - [ ] Connect any port to the *old* network, for package downloads.
-- [ ] Read the permanent MAC addresses:
+- [ ] Only without `setup`, which shows them: read the permanent MAC addresses:
       `for n in /sys/class/net/e*; do ethtool -P $(basename $n); done`
       To see which port is which: `sudo ethtool --identify <nic>` blinks its LED.
 
@@ -31,8 +31,16 @@ git clone https://github.com/realsystem/fwall && cd fwall
 sudo ./install.sh setup
 ```
 
-`setup` asks for every setting, writes `config.env`, runs `check` and offers to run `install`. To edit
-the file by hand instead: `cp config.env.example config.env`, then run `check` and `install` yourself.
+`setup` asks for every setting, then shows a summary where any section can be changed. After that it
+
+1. asks for an SSH key if the machine has none: a GitHub user name, a pasted public key, or it waits while
+   you run `ssh-copy-id`,
+2. writes `config.env`; an older one is kept as `config.env.<time>.bak`,
+3. runs `check`, which lists all problems at once with the commands that fix them,
+4. offers to run `install`, or `deploy` on a machine that is already a router.
+
+Ctrl-C before the summary is accepted leaves without changes. To edit the file by hand instead:
+`cp config.env.example config.env`, then run `check` and `install` yourself.
 
 What `install` does, in order:
 
@@ -51,6 +59,8 @@ For a test before the real cards arrive, a machine with one Ethernet port and a 
 `setup`, choose the WiFi card as WAN, pick the network, enter its password, choose the Ethernet port as LAN
 and answer `2` (a computer or a plain switch) for the other end of the cable.
 
+- `setup` connects for a moment to test the password, asks that network for its router (`ATT_GW_IP`), and
+  disconnects. The WiFi card then stays down until the reboot. That is normal.
 - The password is tried at once if the card is not in use, then stored encrypted in
   `/etc/fwall/wifi.cred`. The key is this machine's own (`/var/lib/systemd/credential.secret`), so a copied
   file or a backup of it is useless elsewhere. It does not protect against root on this machine, or against
@@ -61,7 +71,42 @@ and answer `2` (a computer or a plain switch) for the other end of the cable.
   cannot be reached from outside.
 - DHCP on an untagged Main can also answer devices in tagged VLANs. Do not mix the two beyond a test.
 
-When the cards are in, run `setup` again, change section 1, deploy, and reboot.
+Order of events:
+
+1. Keep the Ethernet cable in the home network during `install`: the packages come through it.
+2. When it says "done", unplug that cable, then `sudo reboot`.
+3. Connect a computer to the port, turn off the computer's own WiFi, and `ssh you@10.10.10.1`.
+4. The cards are now called `wan0` (WiFi) and `lan0` (Ethernet). Check:
+
+   ```bash
+   ip -br a                  # wan0 has an address of the WiFi network, lan0 has 10.10.10.1
+   sudo fwall-fw status      # boot state: ok
+   sudo fwall-ips status     # mode ids, service active
+   systemctl --failed        # empty
+   ```
+5. Self-test, from the computer: `curl http://example.com/fwall-ips-selftest`. Then on the router,
+   `sudo fwall-ips report 1` lists "FWALL self-test". The web page itself may say "not found".
+
+No internet? `journalctl -u fwall-wifi -b`. A `siem DOWN` alert is expected while there is no log server.
+To give up the test: `sudo ./install.sh restore`, reboot, and plug the cable back into the home network.
+
+### From the WiFi test to the real cards
+
+Work at the **monitor and keyboard**: the LAN port stops being a plain port, so an SSH login over it ends.
+
+1. Shut down, put the cards in, start, and run `sudo ./install.sh setup`.
+2. Change section 1: WAN, LAN (now answer `1`, a switch trunk) and the emergency port. Then section 3:
+   the address of the AT&T gateway. Section 8 if the CPU changed.
+3. Accept, and answer `y` to deploy. The stored WiFi password is deleted.
+4. Keep the network change, and load the firewall that belongs to it. **Both are needed before the reboot**:
+   an unconfirmed network change is undone at boot, and the old firewall does not know the VLAN of Main.
+
+   ```bash
+   sudo fwall-net confirm        # within 120 s of the deploy
+   sudo fwall-fw apply && sudo fwall-fw confirm
+   sudo reboot
+   ```
+5. Continue with section 4. The emergency port works whatever the switch does.
 
 ## 4. Bench test before cutover
 
@@ -154,6 +199,7 @@ If `wan0` gets `192.168.1.x`, passthrough is not active: check the MAC, restart 
 |---|---|
 | Firewall change was wrong | Wait 60 s, or `sudo fwall-fw rollback` |
 | Network change was wrong | Wait 120 s, or `sudo fwall-net rollback`, or power-cycle |
+| The whole installation was a mistake | `sudo ./install.sh restore` right after `install`, then reboot. netplan is back |
 | Another config change was wrong | `sudo ./install.sh restore` (undoes the last deploy and restarts what it touched) |
 | Locked out of Main | SSH from OOB, then the emergency port, then the serial console |
 | Suricata blocks something it should not | `sudo fwall-ips mode ids` (instant), or `sudo systemctl stop suricata` |

@@ -676,7 +676,7 @@ def test_steps(c):
         ("the WiFi network" if c["WAN_TYPE"] == "wifi" else "the AT&T gateway"),
         "            sudo fwall-fw status       says: boot state: ok",
         "   and browse from the computer. No luck? At the console:  journalctl -u fwall-wifi -b",
-        "When the real cards are in:  sudo ./install.sh setup   (section 1), then deploy and reboot.")
+        "When the real cards are in, follow 'From the WiFi test to the real cards' in docs/runbook.md.")
 
 
 def main():
