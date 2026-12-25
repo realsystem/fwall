@@ -18,7 +18,7 @@ Ubuntu Server 26.04 LTS, minimized, whole NVMe disk, OpenSSH on, no snaps. Then:
 
 - [ ] `sudo apt install -y git ethtool`
 - [ ] Install your SSH **public key** for your user. The installer stops without one, because it turns
-      password logins off.
+      password logins off. From your computer: `ssh-copy-id you@<router>`.
 - [ ] Connect any port to the *old* network, for package downloads.
 - [ ] Read the permanent MAC addresses:
       `for n in /sys/class/net/e*; do ethtool -P $(basename $n); done`

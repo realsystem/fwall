@@ -19,30 +19,87 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 # Same reading as render.py: spaces around the value and one pair of quotes go.
 get() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" config.env | tail -1 | sed "s/[[:space:]]*\$//; s/^[\"']//; s/[\"']\$//"; }
 
-preflight() {
-	. /etc/os-release
-	[ "$ID $VERSION_ID" = "ubuntu 26.04" ] || die "needs Ubuntu 26.04, found $PRETTY_NAME"
-	[ -f config.env ] || die "cp config.env.example config.env, then edit it"
-	command -v ethtool >/dev/null || die "ethtool is missing: sudo apt install ethtool"
-	./render.py
-	# SKIP_HW_CHECK=1 is for preparing a disk image on another machine.
-	[ -z "${SKIP_HW_CHECK:-}" ] && for k in WAN_MAC LAN_MAC MGMT_MAC; do
+# Problems are collected, so one run shows everything there is to fix.
+problems=0
+problem() { # MESSAGE [HELP LINE]...
+	problems=$((problems + 1)); echo >&2; echo "ERROR: $1" >&2; shift
+	local l; for l in "$@"; do echo "    $l" >&2; done
+}
+
+nic_mac() { ethtool -P "$1" 2>/dev/null | awk '{print tolower($3)}'; }
+
+list_nics() {
+	local n d
+	echo "Network cards in this machine:"
+	for n in /sys/class/net/*; do
+		[ -e "$n/device" ] || continue
+		d=$(basename "$n")
+		printf '  %-12s %s  %-8s %s\n' "$d" "$(nic_mac "$d")" \
+			"$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" "link $(cat "$n/operstate")"
+	done
+}
+
+check_nics() {
+	local k want n found bad=() lines
+	for k in WAN_MAC LAN_MAC MGMT_MAC; do
 		want=$(get $k); [ -n "$want" ] || continue
 		found=
 		for n in /sys/class/net/*; do
 			[ -e "$n/device" ] || continue
-			perm=$(ethtool -P "$(basename "$n")" 2>/dev/null | awk '{print tolower($3)}')
-			[ "$perm" = "${want,,}" ] && found=$(basename "$n")
+			if [ "$(nic_mac "$(basename "$n")")" = "${want,,}" ]; then found=$(basename "$n"); fi
 		done
-		[ -n "$found" ] || die "$k=$want matches no network card. See: ip -br link"
-		echo "    $k -> $found"
+		if [ -n "$found" ]; then echo "    $k -> $found"; continue; fi
+		bad+=("$k=$want")
 	done
-	cpus=$(nproc --all)
-	[ -z "${SKIP_HW_CHECK:-}" ] && for c in $(get SURICATA_CPUS | tr , ' '); do [ "$c" -lt "$cpus" ] || die "SURICATA_CPUS: there is no core $c"; done
-	# Password logins get turned off. Without a key that is a lockout.
-	[ -n "$(find /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys -size +0 2>/dev/null || true)" ] ||
-		die "no SSH authorized_keys found for root or any user. Add your key first."
-	[ "${1:-}" = deploy ] || [ "$(df --output=avail -BG /var | tail -1 | tr -dc 0-9)" -ge 10 ] || die "/var needs at least 10 GB free"
+	[ ${#bad[@]} -gt 0 ] || return 0
+	mapfile -t lines < <(list_nics)
+	problem "no network card has this address: ${bad[*]}" "${lines[@]}" \
+		"Blink a port's LED to find it:   sudo ethtool --identify <name> 10" \
+		"Then copy the addresses:         nano config.env"
+}
+
+check_ssh_key() {
+	[ -z "$(find /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys -size +0 2>/dev/null || true)" ] || return 0
+	local u=${SUDO_USER:-$(id -un)} addr
+	addr=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
+	problem "no SSH key found. The install turns password logins off, so without a key you would be locked out." \
+		"On your own computer (Linux, macOS), not on this machine:" \
+		"  ssh-keygen -t ed25519                  # only if you have no key yet" \
+		"  ssh-copy-id $u@${addr:-<this-machine>}" \
+		"On Windows, in PowerShell:" \
+		"  type \$env:USERPROFILE\\.ssh\\id_ed25519.pub | ssh $u@${addr:-<this-machine>} \"mkdir -p -m 700 .ssh; cat >> .ssh/authorized_keys\"" \
+		"Or, if your key is on GitHub, on this machine, WITHOUT sudo:" \
+		"  mkdir -p -m 700 ~/.ssh && curl -fsS https://github.com/<github-user>.keys >> ~/.ssh/authorized_keys" \
+		"Then prove that the key works, from your computer:" \
+		"  ssh -o PreferredAuthentications=publickey $u@${addr:-<this-machine>}"
+}
+
+preflight() {
+	. /etc/os-release
+	[ "$ID $VERSION_ID" = "ubuntu 26.04" ] || die "needs Ubuntu Server 26.04, found $PRETTY_NAME"
+	[ -f config.env ] || die "no config.env yet. Run:  cp config.env.example config.env && nano config.env"
+	command -v ethtool >/dev/null || die "ethtool is missing. Run:  sudo apt install -y ethtool"
+	./render.py || die "config.env has a problem (see the line above). Run:  nano config.env"
+	# SKIP_HW_CHECK=1 is for preparing a disk image on another machine.
+	if [ -z "${SKIP_HW_CHECK:-}" ]; then
+		check_nics
+		local c cpus; cpus=$(nproc --all)
+		for c in $(get SURICATA_CPUS | tr , ' '); do
+			[ "$c" -lt "$cpus" ] || problem "SURICATA_CPUS: there is no core $c, this CPU has 0 to $((cpus - 1))" \
+				"See which are physical cores:   lscpu -e=CPU,CORE" \
+				"Then set SURICATA_CPUS:         nano config.env"
+		done
+	fi
+	check_ssh_key
+	local free; free=$(df --output=avail -BG /var | tail -1 | tr -dc 0-9)
+	if [ "${1:-}" != deploy ] && [ "$free" -lt 10 ]; then
+		local dev; dev=$(findmnt -no SOURCE -T /var)
+		local help=("See what uses the space:   sudo du -xhd1 /var | sort -h")
+		case $dev in /dev/mapper/*) help+=("Ubuntu's installer often leaves half of the disk unassigned. Check, then grow:"
+			"  sudo vgs" "  sudo lvextend -r -l +100%FREE $dev") ;; esac
+		problem "/var needs at least 10 GB free, it has $free GB" "${help[@]}"
+	fi
+	if [ $problems -gt 0 ]; then echo >&2; die "$problems problem(s) to fix. Nothing was changed. Then run:  sudo ./install.sh ${cmd:-check}"; fi
 	say "preflight passed"
 }
 
@@ -162,7 +219,8 @@ finish_files() {
 	if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
 }
 
-case ${1:-} in
+cmd=${1:-}
+case $cmd in
 check)
 	preflight
 	if command -v suricata >/dev/null && command -v vector >/dev/null; then validate
