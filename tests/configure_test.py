@@ -34,6 +34,7 @@ BSS 02:00:00:00:03:00(on wlan0)
 \tcapability: ESS (0x0401)
 \tSSID: Cafe
 """
+LEASE = ("192.168.77.23/24", "192.168.77.1")
 bad = 0
 
 
@@ -43,7 +44,7 @@ def check(name, ok, info=""):
     print("ok  " if ok else "FAIL", name, "" if ok else info)
 
 
-def drive(answers, conf=None, cards=CARDS, installed=False):
+def drive(answers, conf=None, cards=CARDS, installed=False, keys=None):
     """Returns (config or None, install.sh calls, output, unused answers)."""
     d = pathlib.Path(tempfile.mkdtemp())
     w.CONF, w.INSTALLED = d / "config.env", d / "manifest"
@@ -59,17 +60,19 @@ def drive(answers, conf=None, cards=CARDS, installed=False):
             raise EOFError
         return left.pop(0)
     w.nics = lambda: cards
-    w.router_now = lambda: ""
+    w.router_now = lambda mac: ""
     w.JOIN.clear()
     w.wifi.CRED = d / "wifi.cred"
     w.wifi.TOOLS = {}
     w.wifi.is_wifi = lambda dev: dev.startswith("wl")
     w.wifi.scan = lambda dev: (w.wifi.parse(SCAN), "")
-    w.wifi.try_join = lambda dev, text: None if w.wifi.conf(b"Home \xf0\x9f\x8f\xa0", "wpa2", "correct horse", "US") == text else "refused"
+    w.wifi.try_join = lambda dev, text: (None, LEASE) if w.wifi.conf(b"Home \xf0\x9f\x8f\xa0", "wpa2", "correct horse", "US") == text else ("refused", None)
     w.wifi.store = lambda text: w.wifi.CRED.write_text("encrypted")
     w.getpass.getpass = fake_input
     w.cores = lambda: "0"
-    w.key_files = lambda: [pathlib.Path("/home/alice/.ssh/authorized_keys")]
+    # keys: what each successive look for installed keys finds
+    looks = list(keys or [])
+    w.key_files = lambda: [pathlib.Path("/home/alice/.ssh/authorized_keys")] if not looks or looks.pop(0) else []
     w.install = lambda *a: calls.append(a[0]) or True
     builtins.input, real, tty = fake_input, builtins.input, sys.stdin
     sys.stdin = type("T", (), {"isatty": lambda s: True})()
@@ -112,6 +115,10 @@ check("bad answers are asked again", c and c["HOSTNAME"] == "gw" and c["ADMIN_IP
 
 c, calls, text, _ = drive(plain[:-1] + ["n"])
 check("no to install: saved, not installed", c and calls == ["check"])
+c, calls, text, left = drive(plain[:-2] + ["", "", "y"], keys=[0, 0, 1])
+check("Enter cannot skip a missing key, but accepts ssh-copy-id", c and calls == ["check", "install"] and not left
+      and text.count("still no key") == 1, text[-900:])
+check("leaving without a key writes nothing", drive(plain[:-2] + [""], keys=[0, 0, 0])[0] is None)
 check("Ctrl-D writes nothing", drive(NICS + NAMES)[0] is None)
 check("one card is refused", "A router needs two" in drive([], cards=CARDS[:1])[2])
 
@@ -133,6 +140,23 @@ rest = NAMES + GW + VLANS + HOSTS + VPN + ALERTS + IPS
 c, calls, text, left = drive(["1", "2", "1", "short", "1", "wrong password", "n", "1", "correct horse", "", ""] + rest + END, cards=WIFI)
 check("WiFi as WAN, Ethernet as plain LAN", c and c["WAN_TYPE"] == "wifi" and c["LAN_UNTAGGED_MAIN"] == "yes"
       and c["LAN_MAC"] == "02:aa:00:00:00:01" and c["MGMT_MAC"] == "" and not left and w.wifi.CRED.exists(), text[-900:])
+at_lan = text.split("Port to your network")[0].split("Port to the internet")[-1]
+check("the LAN question shows the ports again, WAN marked", "wlp2s0" in at_lan and "chosen as WAN" in at_lan
+      and "eno1" in at_lan, at_lan)
+check("the WiFi network's own router is found and used", c and c["ATT_GW_IP"] == "192.168.77.1"
+      and "Address of the WiFi network's router [192.168.77.1]" in text)
+LEASE = None
+_, _, text2, _ = drive(["1", "2", "1", "correct horse", "", ""] + NAMES + ["192.168.78.1"] + VLANS + HOSTS + VPN + ALERTS + IPS + END, cards=WIFI)
+check("no wrong guess when the router is unknown", "Address of the WiFi network's router:" in text2)
+xid = b"abcd"
+req = w.wifi.discover(b"\x02" * 6, xid)
+check("DHCP request has valid checksums", w.wifi.csum(req[:20]) == 0
+      and w.wifi.csum(req[12:20] + b"\0\x11" + req[24:26] + req[20:]) == 0)
+rep = bytearray(req[:268]) + b"\x35\x01\x02\x01\x04\xff\xff\xff\0\x03\x04\xc0\xa8\x32\x01\xff"
+rep[20:24], rep[28], rep[44:48] = b"\0\x43\0\x44", 2, bytes([192, 168, 50, 9])
+check("DHCP offer is read", w.wifi.offer(bytes(rep), xid) == ("192.168.50.9/24", "192.168.50.1"), w.wifi.offer(bytes(rep), xid))
+check("someone else's or a broken offer is ignored", w.wifi.offer(bytes(rep), b"zzzz") is None
+      and all(w.wifi.offer(bytes(rep[:n]), xid) is None for n in range(270)))
 check("wrong passwords are caught", "8 to 63" in text and "refused" in text and "Company logins" in text)
 check("password is nowhere in the output or config.env", "correct horse" not in text + w.CONF.read_text())
 check("next steps fit the test setup", "Unplug the LAN port" in text and "DHCPS-fixed" not in text)

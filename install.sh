@@ -104,7 +104,7 @@ preflight() {
 			"  sudo vgs" "  sudo lvextend -r -l +100%FREE $dev") ;; esac
 		problem "/var needs at least 10 GB free, it has $free GB" "${help[@]}"
 	fi
-	if [ $problems -gt 0 ]; then echo >&2; die "$problems problem(s) to fix. Nothing was changed. Then run:  sudo ./install.sh ${cmd:-check}"; fi
+	if [ $problems -gt 0 ]; then echo >&2; die "$problems problem(s) to fix. Nothing was installed. Then run:  sudo ./install.sh ${cmd:-check}"; fi
 	say "preflight passed"
 }
 

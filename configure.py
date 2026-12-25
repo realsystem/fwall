@@ -140,9 +140,11 @@ def nics():
     return found
 
 
-def router_now():
-    """The current default gateway if private: with the AT&T gateway as router, that is it."""
-    m = re.search(r"default via (\S+)", out("ip", "-4", "route", "show", "default"))
+def router_now(mac):
+    """The router that the card with this MAC uses now, if private. A router on another
+    card says nothing about the WAN side."""
+    dev = next((n[0] for n in nics() if n[1] == mac), None)
+    m = re.search(r"default via (\S+)", out("ip", "-4", "route", "show", "default", "dev", dev)) if dev else None
     try:
         return m[1] if m and ip.IPv4Address(m[1]).is_private else ""
     except ValueError:
@@ -179,18 +181,19 @@ def s_nics(c, fresh):
     say("Which port goes where. The list shows the cards in this machine.",
         "To tell ports apart: 'b 2' blinks the LED of number 2 for 10 seconds; 'r' reads the",
         "list again after you plug or unplug a cable.")
-    cards = []
+    cards, taken = [], {}
 
-    def show():
+    def show(wired_only=False):
         cards[:] = nics()
         for i, (name, mac, drv, link, used) in enumerate(cards, 1):
-            say(f"    {i}  {name:10} {mac}  {'WiFi' if wifi.is_wifi(name) else 'Ethernet':8}  {drv:10} "
-                f"{link}{'   <- in use now' if used else ''}")
+            radio = wifi.is_wifi(name)
+            note = f"   <- chosen as {taken[mac]}" if mac in taken else "   (WiFi: only for WAN)" if radio and wired_only \
+                else "   <- in use now" if used else ""
+            say(f"    {i}  {name:10} {mac}  {'WiFi' if radio else 'Ethernet':8}  {drv:10} {link}{note}")
     show()
     if len(cards) < 2:
         raise SystemExit(f"This machine has {len(cards)} usable network card(s). A router needs two, "
                          "better three. Install the card, or check that its driver loads: lspci -k")
-    taken = {}
 
     def pick(key, text, optional=False):
         now = next((str(i) for i, n in enumerate(cards, 1) if n[1] == c[key] and n[1] not in taken), "")
@@ -200,7 +203,7 @@ def s_nics(c, fresh):
         while True:
             a = ask(text, now or ("none" if optional else "")).lower()
             if a == "r":
-                show()
+                show(key != "WAN_MAC")
             elif re.fullmatch(r"b ?\d+", a) and 1 <= int(a[1:]) <= len(cards):
                 dev = cards[int(a[1:]) - 1][0]
                 say(f"    blinking {dev} ...")
@@ -229,6 +232,8 @@ def s_nics(c, fresh):
         ask_wifi(c, wan)
     else:
         JOIN.clear()
+    say()
+    show(wired_only=True)
     pick("LAN_MAC", "Port to your network (LAN)")
     say("  What is at the other end of the LAN cable?",
         "    1  a switch port set up as a trunk, with all VLANs tagged",
@@ -236,6 +241,8 @@ def s_nics(c, fresh):
     c["LAN_UNTAGGED_MAIN"] = "yes" if ask("1 or 2", "2" if c["LAN_UNTAGGED_MAIN"] == "yes" or
                                           (fresh and c["WAN_TYPE"] == "wifi") else "1", pattern("[12]", "1 or 2")) == "2" else "no"
     if sum(not wifi.is_wifi(n[0]) for n in cards) > (1 if c["WAN_TYPE"] == "wifi" else 2):
+        say()
+        show(wired_only=True)
         say("  A spare port as emergency access: SSH works there even if the switch or VLANs break.")
         pick("MGMT_MAC", "Emergency port, or 'none'", optional=True)
     else:
@@ -255,7 +262,7 @@ def ask_wifi(c, card):
     if missing:
         say("  Installing the WiFi tools: " + " ".join(missing))
         if subprocess.run(["apt-get", "install", "-y", "-q", "--no-install-recommends", *missing, "wireless-regdb"],
-                          stdout=subprocess.DEVNULL).returncode:
+                          stdout=subprocess.DEVNULL, env={**os.environ, "NEEDRESTART_SUSPEND": "1"}).returncode:
             raise SystemExit("That failed. Try:  sudo apt update && sudo apt install -y " + " ".join(missing))
     if wifi.CRED.exists() and not JOIN and not yes("A WiFi network is already stored. Choose another?", False):
         return
@@ -302,17 +309,28 @@ def ask_wifi(c, card):
                 say(f"    {why}")
                 continue
         text = wifi.conf(ssid, sec, pw, wifi.country(c["TIMEZONE"]))
+        lease = None
         if busy:
             say("  This card carries your current connection, so the password is not tested now.")
         else:
             say("  Trying it, up to 40 seconds ...")
-            if why := wifi.try_join(dev, text):
+            why, lease = wifi.try_join(dev, text)
+            if why:
                 say(f"    {why}")
                 if not yes("Use it anyway?", False):
                     continue
             else:
                 say("    Connected. The password works.")
-        JOIN.update(text=text, name=wifi.show(ssid))
+                if lease:
+                    say(f"    This network offers the address {lease[0]}, its router is {lease[1] or 'not named'}.")
+                else:
+                    say("    The network gave no answer to a DHCP request.")
+                say("    Disconnected again. The card stays off until the router runs, after the reboot.")
+        JOIN.clear()
+        JOIN.update(text=text, name=wifi.show(ssid), router=lease[1] if lease else router_now(card[1]) if busy else "")
+        # Also when only this section is changed: the old address belongs to the old network.
+        if JOIN["router"]:
+            c["ATT_GW_IP"] = JOIN["router"]
         return
 
 
@@ -384,9 +402,14 @@ def s_gateway(c, fresh):
     if c["WAN_TYPE"] == "wifi":
         say("With WiFi as WAN this is the router of that WiFi network. Its private address must be",
             "known, because the firewall drops all other private addresses on the WAN side.")
-        c["ATT_GW_IP"] = ask("Address of the WiFi network's router", fresh and router_now() or c["ATT_GW_IP"], address())
+        known = JOIN["router"] if JOIN else c["ATT_GW_IP"]
+        if JOIN and known:
+            say(f"  Found on '{JOIN['name']}'. Press Enter to use it.")
+        elif not known:
+            say("  It could not be found. A phone on that WiFi shows it as 'Router' or 'Gateway'.")
+        c["ATT_GW_IP"] = ask("Address of the WiFi network's router", known, address())
         return
-    c["ATT_GW_IP"] = ask("Address of the AT&T gateway's own web page", fresh and router_now() or c["ATT_GW_IP"], address())
+    c["ATT_GW_IP"] = ask("Address of the AT&T gateway's own web page", fresh and router_now(c["WAN_MAC"]) or c["ATT_GW_IP"], address())
 
 
 def s_vpn(c, fresh):
@@ -471,11 +494,19 @@ def ssh_key():
         "    - your GitHub user name, to fetch your public keys from there, or",
         "    - the public key itself: the one line in ~/.ssh/id_ed25519.pub on your computer",
         "      (no such file? run there:  ssh-keygen -t ed25519)",
-        "    - '-' to do it later:  ssh-copy-id " + f"{user}@{my_address()}")
+        "    - or run this on your computer, then press Enter here:",
+        f"          ssh-copy-id {user}@{my_address()}")
     while True:
-        a = ask("GitHub name or public key", optional=True)
-        if not a:
+        a = input("  GitHub name, public key, or Enter after ssh-copy-id" + (" ('-' for no other key)" if have else "") + ": ").strip()
+        if a == "-" and have:
             return user, []
+        if not a:
+            now = key_files()
+            if now:
+                say("  SSH keys are installed for: " + ", ".join(f.parent.parent.name for f in now))
+                return user, []
+            say("    There is still no key on this machine, and the install needs one. Ctrl-C leaves without changes.")
+            continue
         if "PRIVATE KEY" in a:
             say("    That is a PRIVATE key. Never paste it anywhere. The public one ends in .pub.")
             continue
