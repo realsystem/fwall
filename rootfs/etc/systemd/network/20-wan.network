@@ -2,7 +2,7 @@
 Name=<WAN_IF>
 
 [Link]
-# Boot must finish, and the LAN must work, with the fiber unplugged.
+# Boot must finish, and the LAN must work, with the WAN cable unplugged.
 RequiredForOnline=no
 
 [Network]
@@ -18,7 +18,7 @@ EmitLLDP=no
 KeepConfiguration=dynamic
 
 [DHCPv4]
-# The AT&T gateway matches the passthrough device by MAC (DHCPS-fixed).
+# Gateways in passthrough mode recognise this router by its MAC.
 ClientIdentifier=mac
 UseDNS=no
 UseNTP=no
@@ -29,7 +29,7 @@ SendRelease=no
 RouteMetric=100
 
 [DHCPv6]
-# The AT&T gateway delegates one /64 per request, never the whole /60.
+# Some ISP gateways delegate one /64 per request, never a larger block.
 # networkd makes one request, so exactly one VLAN (Main) can have IPv6.
 PrefixDelegationHint=::/64
 # Ask even if the gateway's RA does not set the "managed" flags.

@@ -9,6 +9,6 @@ ConfigureWithoutCarrier=yes
 IgnoreCarrierLoss=yes
 LLMNR=no
 MulticastDNS=no
-# IPv4 only by design: AT&T delegates a single /64 and Main uses it.
+# IPv4 only by design: many ISP gateways delegate a single /64, and Main uses it.
 LinkLocalAddressing=no
 IPv6AcceptRA=no

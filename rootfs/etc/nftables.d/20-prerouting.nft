@@ -30,7 +30,7 @@ table inet fwall {
 	chain antispoof {
 		type filter hook prerouting priority raw; policy accept;
 		iifname "lo" accept
-		iifname $WAN ip saddr $ATT_GW accept
+		iifname $WAN ip saddr $ISP_GW accept
 		iifname $WAN ip saddr $BOGONS4 goto log_spoof
 		# DHCP discovery has no source address yet.
 		iifname != $WAN ip saddr 0.0.0.0 udp dport 67 accept
@@ -38,7 +38,7 @@ table inet fwall {
 		meta nfproto ipv6 ip6 saddr != { ::, fe80::/10 } fib saddr . iif oif missing goto log_spoof
 	}
 
-	# Clamp TCP MSS to the route MTU. AT&T Fiber is plain 1500-byte Ethernet with
+	# Clamp TCP MSS to the route MTU. The WAN is plain 1500-byte Ethernet with
 	# no PPPoE, so this matters for WireGuard (1420) and is free elsewhere.
 	chain mss {
 		type filter hook forward priority mangle; policy accept;

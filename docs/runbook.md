@@ -59,7 +59,7 @@ For a test before the real cards arrive, a machine with one Ethernet port and a 
 `setup`, choose the WiFi card as WAN, pick the network, enter its password, choose the Ethernet port as LAN
 and answer `2` (a computer or a plain switch) for the other end of the cable.
 
-- `setup` connects for a moment to test the password, asks that network for its router (`ATT_GW_IP`), and
+- `setup` connects for a moment to test the password, asks that network for its router (`ISP_GW_IP`), and
   disconnects. The WiFi card then stays down until the reboot. That is normal.
 - The password is tried at once if the card is not in use, then stored encrypted in
   `/etc/fwall/wifi.cred`. The key is this machine's own (`/var/lib/systemd/credential.secret`), so a copied
@@ -67,7 +67,7 @@ and answer `2` (a computer or a plain switch) for the other end of the cable.
   someone who has the whole disk, unless the disk is encrypted.
 - **Unplug the LAN port from your home network before the reboot.** The router serves DHCP on it.
 - Main is untagged, and SSH with a key is open to all of Main, because there is no emergency port.
-- Not a performance test: WiFi is the bottleneck, and the AT&T passthrough is not involved. WireGuard
+- Not a performance test: WiFi is the bottleneck, and the ISP gateway's passthrough mode is not involved. WireGuard
   cannot be reached from outside.
 - DHCP on an untagged Main can also answer devices in tagged VLANs. Do not mix the two beyond a test.
 
@@ -96,7 +96,7 @@ Work at the **monitor and keyboard**: the LAN port stops being a plain port, so 
 
 1. Shut down, put the cards in, start, and run `sudo ./install.sh setup`.
 2. Change section 1: WAN, LAN (now answer `1`, a switch trunk) and the emergency port. Then section 3:
-   the address of the AT&T gateway. Section 8 if the CPU changed.
+   the address of the ISP gateway. Section 8 if the CPU changed.
 3. Accept, and answer `y` to deploy. The stored WiFi password is deleted.
 4. Keep the network change, and load the firewall that belongs to it. **Both are needed before the reboot**:
    an unconfirmed network change is undone at boot, and the old firewall does not know the VLAN of Main.
@@ -140,30 +140,29 @@ exit
 
 Syntax can differ between firmware versions. Check with `show interfaces switchport`.
 
-## 6. AT&T gateway (BGW320 / BGW210)
+## 6. ISP gateway
 
-Open `http://192.168.1.254`; the access code is on the gateway's label. Write down or photograph
-the current settings first.
+The router should get the public address itself. Most ISP gateways can do that; the setting is called *IP
+passthrough*, *bridge mode* or *DMZ+*. If yours is a plain modem, skip this section. Open the gateway's
+own page (`ISP_GW_IP`) and write down or photograph the current settings first. Menu names differ.
 
-- [ ] **Firewall → IP Passthrough**: Allocation Mode *Passthrough*, Passthrough Mode *DHCPS-fixed*,
-      Fixed MAC address = `WAN_MAC`. Lease time 10 minutes.
-- [ ] **Firewall → Packet Filter**: *Disable Packet Filters*.
-- [ ] **Firewall → Firewall Advanced**: turn everything off. "Reflexive ACL" breaks inbound IPv6 replies
-      on some firmware, and flood protection breaks WireGuard under load.
-- [ ] **Firewall → NAT/Gaming**: delete old port forwards.
-- [ ] **Home Network → Wi-Fi**: 2.4 GHz, 5 GHz and guest *off*.
-- [ ] **Home Network → IPv6**: IPv6 on, DHCPv6 on, *DHCPv6 Prefix Delegation* on.
-- [ ] **Home Network → Subnets & DHCP**: the LAN must not overlap your VLANs (`render.py` checks
-      this against `ATT_GW_IP`).
+- [ ] **Passthrough or bridge mode** on. If it asks for a device, choose a fixed MAC address: `WAN_MAC`. Set
+      a short lease time, for example 10 minutes, if there is one.
+- [ ] **Its firewall off:** packet filters, flood protection and "advanced" protections. They can break
+      inbound IPv6 replies and WireGuard.
+- [ ] **Old port forwards** deleted.
+- [ ] **Its WiFi** off, guest network included.
+- [ ] **IPv6** on, with DHCPv6 *prefix delegation*, if you want IPv6 on Main.
+- [ ] **Its own LAN** must not overlap your VLANs (`render.py` checks this against `ISP_GW_IP`).
 - [ ] Restart the gateway.
 
-The gateway keeps its own session table even in passthrough mode. If many connections stall while
-the router looks healthy, check **Diagnostics → NAT Table**.
+Some gateways keep their own session table even in passthrough mode. If many connections stall while the
+router looks healthy, look for a NAT or session table in the gateway's diagnostics.
 
 ## 7. Cutover
 
 1. Note a time by which you roll back if it is not working, for example 30 minutes from now.
-2. Move the AT&T cable to `wan0`. Connect the switch trunk to `lan0`.
+2. Move the ISP cable to `wan0`. Connect the switch trunk to `lan0`.
 3. Power off the old router, so there is only one DHCP server.
 4. On the router:
 
@@ -190,7 +189,7 @@ the router looks healthy, check **Diagnostics → NAT Table**.
    `sudo fwall-fw status` shows no pending change.
 8. Save the switch config.
 
-If `wan0` gets `192.168.1.x`, passthrough is not active: check the MAC, restart the gateway, then run
+If `wan0` gets a private address such as `192.168.1.x`, passthrough is not active: check the MAC, restart the gateway, then run
 `sudo networkctl reconfigure wan0`.
 
 ## 8. Roll back

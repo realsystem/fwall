@@ -4,7 +4,7 @@
 PermanentMACAddress=<WAN_MAC>
 
 [Link]
-Description=AT&T gateway (IP Passthrough)
+Description=ISP gateway
 Name=<WAN_IF>
 MACAddressPolicy=none
 WakeOnLan=off

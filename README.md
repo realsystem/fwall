@@ -1,16 +1,27 @@
 # fwall
 
-An edge router, stateful firewall and inline IPS for a home network behind AT&T Fiber.
-Plain Ubuntu Server 26.04 LTS, `systemd-networkd`, `nftables` and Suricata, all from this repo.
-No web GUI.
+An edge router, stateful firewall and inline IPS for a home network, behind any ISP gateway that hands
+out an address by DHCP. Plain Ubuntu Server 26.04 LTS, `systemd-networkd`, `nftables` and Suricata, all
+from this repo. No web GUI.
 
 ```
-AT&T gateway ── wan0 ┌──────────────────────────┐ lan0 (SFP+, 802.1Q trunk)
-(IP Passthrough)     │ nftables → Suricata (NFQ) │──── PowerConnect 8132 ── VLAN 10 Main
-                     │ Unbound · Kea · chrony    │                      ├─ VLAN 20 Lab/Servers
-laptop ───── mgmt0 ──│ WireGuard · Vector        │                      ├─ VLAN 30 IoT/Cameras
-(emergency port)     └──────────────────────────┘                      └─ VLAN 99 OOB management
+                      ┌───────────────────────────┐
+ISP gateway ── WAN ───┤ nftables → Suricata (NFQ) ├─── LAN ── switch ─┬─ VLAN 10 Main
+                      │ Unbound · Kea · chrony    │                   ├─ VLAN 20 Lab/Servers
+laptop ── emergency ──┤ WireGuard · Vector        │                   ├─ VLAN 30 IoT/Cameras
+          port        └───────────────────────────┘                   └─ VLAN 99 OOB management
 ```
+
+You choose which network card does what during `setup`; no interface name is fixed. A simple example,
+a small box with one WiFi and one Ethernet card:
+
+| Card | Chosen as | Connects to |
+|---|---|---|
+| `wlan0` | WAN | your existing WiFi |
+| `eth0` | LAN | a computer or a plain switch |
+
+After the reboot the chosen cards are called `wan0` and `lan0`, whatever they were before. The rest of the
+documentation uses those names.
 
 ## Quick start
 
@@ -49,7 +60,7 @@ sudo fwall-fw confirm                # from a NEW ssh login: keep it
 |---|---|
 | Firewall zones, DHCP, DNS, IPv6, IDS and IPS mode, fail-open, all rollbacks, WiFi as WAN | VM lab, `tests/vm` |
 | `setup`, WiFi join, `install`, Suricata 8 from the PPA, 53,621 Emerging Threats rules loaded, IDS self-test | A real machine with WiFi as WAN, 2026-12-24 |
-| **Not yet:** 10GbE cards, throughput, AT&T IP Passthrough, the switch commands, IPS mode with the full rule set | |
+| **Not yet:** 10GbE cards, throughput, an ISP gateway in passthrough mode, the switch commands, IPS mode with the full rule set | |
 
 ## Placeholders
 
@@ -59,12 +70,12 @@ refuses missing, unknown, overlapping or malformed values.
 | Placeholder | Example | Meaning |
 |---|---|---|
 | `<HOSTNAME>` `<DOMAIN>` `<TIMEZONE>` | `fwall` `home.arpa` `America/Los_Angeles` | Identity and local DNS zone |
-| `<WAN_IF>` / `<WAN_MAC>` | `wan0` | Port to the AT&T gateway, pinned by MAC |
+| `<WAN_IF>` / `<WAN_MAC>` | `wan0` | Port to the ISP gateway, pinned by MAC |
 | `<WAN_TYPE>` | `ethernet` | `wifi` joins a WiFi network as WAN, for a test |
 | `<LAN_SFP_IF>` / `<LAN_MAC>` | `lan0` | 10GbE trunk to the switch, pinned by MAC |
 | `<LAN_UNTAGGED_MAIN>` | `no` | `yes`: Main is untagged on the LAN port, so a PC or plain switch works |
 | `<MGMT_MAC>` | empty | Spare copper port as emergency console. **Recommended** |
-| `<ATT_GW_IP>` | `192.168.1.254` | AT&T gateway's own page, reachable from Main. With WiFi as WAN: that network's router |
+| `<ISP_GW_IP>` | `192.168.1.254` | The ISP gateway's own page, reachable from Main. With WiFi as WAN: that network's router |
 | `<MAIN_VLAN>` `<LAB_VLAN>` `<IOT_VLAN>` `<OOB_VLAN>` | `10` `20` `30` `99` | VLAN IDs |
 | `<…_GW_CIDR>` `<…_POOL>` | `10.10.10.1/24` | Router address and DHCP pool per VLAN |
 | `<ADMIN_IPS>` | `10.10.10.10,10.10.10.11` | Main hosts allowed to SSH in and reach OOB |
@@ -121,6 +132,6 @@ Replies to allowed connections always pass. `tests/vm/matrix.py` checks this tab
 | `rootfs/` | Every file as it lands on the router |
 | `server/` | Prometheus scrape config and alert rules |
 | `docs/architecture.md` | Design decisions, including NFQUEUE versus AF_PACKET |
-| `docs/runbook.md` | Installation, AT&T settings, cutover, rollback |
+| `docs/runbook.md` | Installation, ISP gateway settings, cutover, rollback |
 | `docs/operations.md` | IDS→IPS switch, VPN, DNS, logs, commands, tuning |
 | `tests/` | Static checks, and a two-VM lab that tests the installed router |

@@ -225,7 +225,7 @@ def s_nics(c, fresh):
                 return
             else:
                 say(f"    A number from 1 to {len(cards)}, 'b <number>' or 'r'.")
-    pick("WAN_MAC", "Port to the internet (WAN): the AT&T gateway, or a WiFi card for a test")
+    pick("WAN_MAC", "Port to the internet (WAN): the ISP gateway, or a WiFi card for a test")
     wan = next(n for n in cards if n[1] == c["WAN_MAC"])
     c["WAN_TYPE"] = "wifi" if wifi.is_wifi(wan[0]) else "ethernet"
     if c["WAN_TYPE"] == "wifi":
@@ -330,7 +330,7 @@ def ask_wifi(c, card):
         JOIN.update(text=text, name=wifi.show(ssid), router=lease[1] if lease else router_now(card[1]) if busy else "")
         # Also when only this section is changed: the old address belongs to the old network.
         if JOIN["router"]:
-            c["ATT_GW_IP"] = JOIN["router"]
+            c["ISP_GW_IP"] = JOIN["router"]
         return
 
 
@@ -402,14 +402,14 @@ def s_gateway(c, fresh):
     if c["WAN_TYPE"] == "wifi":
         say("With WiFi as WAN this is the router of that WiFi network. Its private address must be",
             "known, because the firewall drops all other private addresses on the WAN side.")
-        known = JOIN["router"] if JOIN else c["ATT_GW_IP"]
+        known = JOIN["router"] if JOIN else c["ISP_GW_IP"]
         if JOIN and known:
             say(f"  Found on '{JOIN['name']}'. Press Enter to use it.")
         elif not known:
             say("  It could not be found. A phone on that WiFi shows it as 'Router' or 'Gateway'.")
-        c["ATT_GW_IP"] = ask("Address of the WiFi network's router", known, address())
+        c["ISP_GW_IP"] = ask("Address of the WiFi network's router", known, address())
         return
-    c["ATT_GW_IP"] = ask("Address of the AT&T gateway's own web page", fresh and router_now(c["WAN_MAC"]) or c["ATT_GW_IP"], address())
+    c["ISP_GW_IP"] = ask("Address of the ISP gateway's own web page", fresh and router_now(c["WAN_MAC"]) or c["ISP_GW_IP"], address())
 
 
 def s_vpn(c, fresh):
@@ -460,7 +460,7 @@ def s_ips(c, fresh):
 
 SECTIONS = [("Network cards", s_nics, ("WAN_TYPE", "WAN_MAC", "LAN_MAC", "LAN_UNTAGGED_MAIN", "MGMT_MAC")),
             ("Names", s_names, ("HOSTNAME", "DOMAIN", "TIMEZONE")),
-            ("Upstream router", s_gateway, ("ATT_GW_IP",)),
+            ("Upstream router", s_gateway, ("ISP_GW_IP",)),
             ("VLANs", s_vlans, tuple(f"{z}_{k}" for z in ZONES for k in ("VLAN", "GW_CIDR", "POOL"))),
             ("Special machines", s_hosts, ("ADMIN_IPS", "NVR_IP", "SIEM_SERVER_IP", "SIEM_TYPE", "SIEM_PORT",
                                            "PROMETHEUS_IP")),
@@ -580,6 +580,9 @@ def start():
         c["TIMEZONE"] = out("timedatectl", "show", "-p", "Timezone", "--value").strip() or c["TIMEZONE"]
         return c, True
     old = render.load(CONF)
+    for name, new in render.RENAMED.items():
+        if name in old:
+            old.setdefault(new, old.pop(name))
     for k, v in render.DEFAULTS.items():
         old.setdefault(k, v)
     unknown = [k for k in old if k not in c]
@@ -654,8 +657,8 @@ def next_steps(c):
                  if c["MGMT_MAC"] else "Log in at the monitor or serial console (there is no emergency port)."),
         "   `systemctl --failed` must be empty and `sudo fwall-fw status` must say: boot state: ok",
         f"3. Switch: make the router's port a trunk with tagged VLANs {vlans}.",
-        f"4. AT&T gateway, http://{c['ATT_GW_IP']}: IP Passthrough, DHCPS-fixed, MAC {c['WAN_MAC']}.",
-        "5. Move the AT&T cable to the WAN port, connect the switch, and power off the old router.",
+        f"4. ISP gateway, http://{c['ISP_GW_IP']}: passthrough or bridge mode, for MAC {c['WAN_MAC']}.",
+        "5. Move the ISP cable to the WAN port, connect the switch, and power off the old router.",
         f"6. Give your admin computer the fixed address {c['ADMIN_IPS'].split(',')[0] or '(none set)'}.")
     if c["WG_ENABLE"] == "yes":
         say("7. VPN devices:  sudo fwall-wg add <name> <tunnel-ip> <your-public-name>")
@@ -673,7 +676,7 @@ def test_steps(c):
         "   Turn off that computer's own WiFi, so that it really uses the router.",
         f"4. Log in:  ssh <user>@{gw}" + ("" if flat else f"   (only from {c['ADMIN_IPS'] or 'OOB'})"),
         "5. Check:   ip -br a show " + c["WAN_IF"] + "      has an address from " +
-        ("the WiFi network" if c["WAN_TYPE"] == "wifi" else "the AT&T gateway"),
+        ("the WiFi network" if c["WAN_TYPE"] == "wifi" else "the ISP gateway"),
         "            sudo fwall-fw status       says: boot state: ok",
         "   and browse from the computer. No luck? At the console:  journalctl -u fwall-wifi -b",
         "When the real cards are in, follow 'From the WiFi test to the real cards' in docs/runbook.md.")

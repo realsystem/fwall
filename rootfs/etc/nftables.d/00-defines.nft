@@ -19,7 +19,7 @@ define WG_ADMINS  = { <WG_ADMIN_SET> }
 define NVR        = <NVR_IP>
 define SIEM       = <SIEM_SERVER_IP>
 define PROMETHEUS = <PROMETHEUS_IP>
-define ATT_GW     = <ATT_GW_IP>
+define ISP_GW     = <ISP_GW_IP>
 
 # Never valid as a source or destination on the public side.
 define BOGONS4 = {
