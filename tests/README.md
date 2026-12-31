@@ -19,6 +19,9 @@ dialog. It reconfigures the router, so build fresh images before and after.
 `tests/vm/mgmt.sh /srv/fwall-lab` does the same for a router without a LAN card whose management port is
 plugged into a network with its own DHCP server, and proves that it hands out nothing there.
 
+`sudo ansible/tests/vm.sh /var/tmp/fwall-vm` tests the Ansible role in one VM with real internet access: install, repeat,
+change, bad changes, killed runs, taking over an existing router.
+
 KVM is used when available. Without it, allow a few minutes for booting.
 
 Not covered by the lab: real `ixgbe`/`igc` hardware, throughput, a real ISP gateway, recursion to the real
