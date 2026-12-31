@@ -6,7 +6,7 @@ readme: README.md
 authors:
   - realsystem
 description: Install, change and check the fwall home router, with automatic rollback of a bad change.
-license: []   # the repository has no license file yet
+license: [Apache-2.0]
 tags: [networking, security, firewall, linux]
 dependencies: {}
 repository: https://github.com/realsystem/fwall

@@ -143,3 +143,7 @@ Replies to allowed connections always pass. `tests/vm/matrix.py` checks this tab
 | `docs/runbook.md` | Installation, ISP gateway settings, cutover, rollback |
 | `docs/operations.md` | IDS→IPS switch, VPN, DNS, logs, commands, tuning |
 | `tests/` | Static checks, and a two-VM lab that tests the installed router |
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).
