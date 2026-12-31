@@ -108,6 +108,17 @@ preflight() {
 	say "preflight passed"
 }
 
+vector_outdated() { [ "$(dpkg-query -W -f '${Version}' vector 2>/dev/null | cut -d- -f1)" != "$(get VECTOR_VERSION)" ]; }
+vector_package() {
+	vector_outdated || return 0
+	local v deb; v=$(get VECTOR_VERSION)
+	say "installing Vector $v (pinned by checksum)"
+	deb=$(mktemp --suffix=.deb)
+	curl -fsSL -o "$deb" "https://github.com/vectordotdev/vector/releases/download/v$v/vector_$v-1_amd64.deb"
+	echo "$(get VECTOR_SHA256)  $deb" | sha256sum -c - || die "Vector checksum mismatch"
+	DEBIAN_FRONTEND=noninteractive apt-get install -y -q --allow-downgrades "$deb"; rm -f "$deb"
+}
+
 packages() {
 	export DEBIAN_FRONTEND=noninteractive
 	say "installing packages"
@@ -128,14 +139,7 @@ packages() {
 	apt-get install -y -q --no-install-recommends "${list[@]}"
 	# The PPA package already contains suricata-update; Ubuntu's does not.
 	command -v suricata-update >/dev/null || apt-get install -y -q --no-install-recommends suricata-update
-	local v sum deb; v=$(get VECTOR_VERSION) sum=$(get VECTOR_SHA256)
-	if [ "$(dpkg-query -W -f '${Version}' vector 2>/dev/null | cut -d- -f1)" != "$v" ]; then
-		say "installing Vector $v (pinned by checksum)"
-		deb=$(mktemp --suffix=.deb)
-		curl -fsSL -o "$deb" "https://github.com/vectordotdev/vector/releases/download/v$v/vector_$v-1_amd64.deb"
-		echo "$sum  $deb" | sha256sum -c - || die "Vector checksum mismatch"
-		apt-get install -y -q "$deb"; rm -f "$deb"
-	fi
+	vector_package
 	rm -f /usr/sbin/policy-rc.d; trap - EXIT
 	# ufw loads its own tables at boot and would fight this ruleset.
 	if dpkg -s ufw >/dev/null 2>&1; then apt-get purge -y -q ufw; fi
@@ -176,34 +180,43 @@ mode_for() { case $1 in
 	etc/sudoers.d/*) echo 0440 ;; etc/fwall/fwall.env) echo 0600 ;;
 	usr/local/sbin/*) echo 0755 ;; *) echo 0644 ;; esac; }
 
-# Copy changed files, keeping the old ones. Prints the changed paths.
-copy_files() {
+# Save every file that will change, before the first one does. Two steps with a sync in between:
+# a power cut must never leave both a new file and its backup half written.
+backup_files() {
 	local skip=$1 f
 	# 0700 and cp -a: the old files can hold secrets, and must keep their modes.
 	install -d -m 0700 $BACKUPS
 	bk=$BACKUPS/$(date +%Y%m%d-%H%M%S); mkdir -p "$bk/files"; : >"$bk/new"; : >"$bk/changed"
 	[ ! -f $MANIFEST ] || cp $MANIFEST "$bk/manifest"
+	(cd $B && find . -type f | sed 's|^\./||' | sort) >"$bk/manifest.new"
 	while IFS= read -r f; do
 		[[ -n $skip && $f =~ $skip ]] && continue
 		cmp -s "$B/$f" "/$f" && continue
 		if [ -e "/$f" ]; then mkdir -p "$bk/files/$(dirname "$f")"; cp -a "/$f" "$bk/files/$f"; else echo "$f" >>"$bk/new"; fi
-		install -D -m "$(mode_for "$f")" "$B/$f" "/$f"
 		echo "$f" >>"$bk/changed"
-	done < <(cd $B && find . -type f | sed 's|^\./||' | sort)
+	done <"$bk/manifest.new"
 	# Files from an earlier deploy that this config no longer has, for example wg0
 	# after WG_ENABLE=no. Left in place they would stay active.
-	(cd $B && find . -type f | sed 's|^\./||' | sort) >"$bk/manifest.new"
 	if [ -f $MANIFEST ]; then
 		while IFS= read -r f; do
 			[[ -n $skip && $f =~ $skip ]] && continue
 			[ -e "/$f" ] || continue
-			mkdir -p "$bk/files/$(dirname "$f")"; mv "/$f" "$bk/files/$f"
+			mkdir -p "$bk/files/$(dirname "$f")"; cp -a "/$f" "$bk/files/$f"
 			echo "$f" >>"$bk/changed"
 		done < <(comm -23 $MANIFEST "$bk/manifest.new")
 	fi
-	install -D -m 0644 "$bk/manifest.new" $MANIFEST
 	# An empty deploy must not replace the backup that "restore" would use.
 	if [ -s "$bk/changed" ]; then ln -sfn "$bk" $BACKUPS/last; fi
+	sync
+}
+
+write_files() {
+	local f
+	while IFS= read -r f; do
+		if [ -e "$B/$f" ]; then install -D -m "$(mode_for "$f")" "$B/$f" "/$f"; else rm -f "/$f"; fi
+	done <"$bk/changed"
+	install -D -m 0644 "$bk/manifest.new" $MANIFEST
+	sync
 }
 
 identity() {
@@ -249,7 +262,7 @@ check)
 install)
 	preflight; packages; validate
 	say "installing files"
-	copy_files ""
+	backup_files ""; write_files
 	finish_files
 	# netplan and cloud-init would fight our networkd files.
 	mkdir -p $BACKUPS/netplan
@@ -273,11 +286,14 @@ install)
 
 deploy)
 	[ ! -e "$NETPENDING" ] || die "a network change is not confirmed yet: sudo fwall-net confirm, or rollback"
-	preflight deploy; validate
+	preflight deploy
+	vector=; if vector_outdated; then vector=1; vector_package; fi
+	validate
 	say "staging the firewall"
 	rm -rf $STAGED; mkdir -p $STAGED; cp -r $B/etc/nftables.conf $B/etc/nftables.d $STAGED/
-	copy_files '^etc/nftables\.(conf|d/)'
-	net=; if grep -qE '^etc/systemd/network/.*\.(network|netdev)$' "$bk/changed"; then net=1; echo "$bk" >"$NETPENDING"; fi
+	backup_files '^etc/nftables\.(conf|d/)'
+	net=; if grep -qE '^etc/systemd/network/.*\.(network|netdev)$' "$bk/changed"; then net=1; echo "$bk" >"$NETPENDING"; sync; fi
+	write_files
 	finish_files
 	identity; hostname "$(get HOSTNAME)"
 	enable_units 2>/dev/null
@@ -299,6 +315,8 @@ deploy)
 		systemd-run --quiet --collect --wait --pipe --unit=fwall-activate /usr/local/sbin/fwall-net activate "$bk" ||
 			die "activation had errors, see: journalctl -u fwall-activate"
 	fi
+	# The package does not restart it.
+	[ -z "$vector" ] || systemctl restart vector
 	say "deployed"
 	;;
 
