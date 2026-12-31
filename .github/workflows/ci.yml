@@ -45,6 +45,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 } # the VM clones this repository
       - run: |
           python3 -m venv ~/venv && ~/venv/bin/pip install -q -r ansible/tests/requirements.txt
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils dosfstools

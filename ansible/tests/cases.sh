@@ -65,6 +65,7 @@ for _ in $(seq 60); do [ "$(R 'echo up')" = up ] && break; sleep 5; done
 R 'cloud-init status --wait >/dev/null 2>&1; command -v git >/dev/null || { apt-get update -q; apt-get install -y -q git; }' >/dev/null
 ansible all -i "$INV" -b -m ansible.builtin.copy -a "src=versions.bundle dest=/srv/versions.bundle mode=0644" >/dev/null 2>&1
 R 'mkdir -p /srv/test; cd /srv/test; [ -d fwall.git ] || git init -q --bare fwall.git; git -C fwall.git fetch -q -f /srv/versions.bundle "refs/heads/*:refs/heads/*"' >/dev/null
+[ "$(R "git -C /srv/test/fwall.git cat-file -t $GOOD")" = commit ] || { echo "the machine did not get this repository (a shallow clone? it needs the full history)"; exit 1; }
 
 if group 1 "a machine that is not a router"; then
 	is "first installation needs a yes" "$(P "$GOOD")" "changed=0 $bad"
