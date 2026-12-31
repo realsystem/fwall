@@ -3,6 +3,11 @@
 # packages installed, root, and a kernel with nft_queue for the queue rules.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The Ansible role has its own copies as real files: a link that leaves the collection is lost when it is installed from git.
+for f in render.py config.env.example; do
+	c=ansible/collection/roles/router/files/$f
+	{ [ ! -L $c ] && cmp $f $c; } || { echo "copy the new $f: cp --remove-destination $f $c"; exit 1; }
+done
 python3 tests/render_test.py
 python3 tests/configure_test.py
 # shellcheck disable=SC2046
