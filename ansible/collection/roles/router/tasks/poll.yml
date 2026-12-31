@@ -16,6 +16,7 @@
   timeout: 20
   changed_when: false
   ignore_unreachable: true
+  ignore_errors: true # noqa: ignore-errors  "failed_when: false" does not cover a "timeout": a connection that hangs is tried again like a lost one
   until: fwall__poll is unreachable or fwall__poll.stdout | default('') in fwall__until
   retries: "{{ (fwall__kind == 'install') | ternary(1200, 400) }}"
   delay: 2

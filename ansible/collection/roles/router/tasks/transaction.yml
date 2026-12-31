@@ -51,6 +51,7 @@
         argv: ["{{ fwall__helper }}", reason, "{{ fwall__id }}"]
       register: fwall__reason
       timeout: 60
+      ignore_errors: true # noqa: ignore-errors  a "timeout" must not hide the explanation below
       changed_when: false
       failed_when: false
 
@@ -60,6 +61,7 @@
         stdin: "{{ {'gate': true, 'require_wan': fwall_require_wan | bool} | to_json }}"
       register: fwall__gate
       timeout: 60
+      ignore_errors: true # noqa: ignore-errors  a "timeout" must not hide the explanation below
       changed_when: false
       until: (fwall__gate.stdout | default('{}', true) | from_json).problems | default(['?']) == []
       retries: 6
