@@ -11,7 +11,9 @@ cd "$W" || exit
 export ANSIBLE_COLLECTIONS_PATH=$W/collections ANSIBLE_FORCE_COLOR=0 ANSIBLE_PIPELINING=1 ANSIBLE_CALLBACK_RESULT_FORMAT=yaml
 fail=0 last=$W/last.log
 # shellcheck disable=SC2053
-is() { if [[ $2 == $3 ]]; then echo "ok    $1"; else echo "FAIL  $1: got '$2', want '$3'"; fail=1; fi; }
+is() { if [[ $2 == $3 ]]; then echo "ok    $1"; else echo "FAIL  $1: got '$2', want '$3'"; fail=1; why; fi; }
+# The reason Ansible gave in the last run, once: a run that is cut off keeps no log
+why() { if [ -f "$last" ] && [ "$(md5sum <"$last")" != "${told:-}" ]; then told=$(md5sum <"$last"); grep -aE -A9 "^fatal|^failed" "$last" | cut -c1-600 | sed 's/^/        /' | tail -12; fi; }
 R() { ansible all -i "$INV" -b -m ansible.builtin.shell -a "$1; true" -o </dev/null 2>/dev/null | sed 's/.*(stdout) //; s/\\n/ /g'; }
 # P VERSION [ARGS]...: run the role, print the counters
 P() {

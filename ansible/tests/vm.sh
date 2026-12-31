@@ -14,6 +14,7 @@ cpu=(-accel kvm -cpu host -smp 4)
 if ! (: <>/dev/kvm) 2>/dev/null; then echo "no KVM here: very slow"; cpu=(-accel "tcg,thread=multi" -cpu max -smp 4); fi
 stop() {
 	if [ -s "$W/vm.pid" ]; then kill "$(cat "$W/vm.pid")" 2>/dev/null || true; fi
+	ip addr del 8.8.8.8/32 dev lo 2>/dev/null || true
 	rm -f "$W/vm.pid"; ip netns del $PC 2>/dev/null || true; sleep 1; ip link del $TAP 2>/dev/null || true
 }
 trap stop EXIT; stop
@@ -45,6 +46,8 @@ ip -n $PC link set lo up; ip -n $PC link set pc up
 # The management port has 192.168.254.1 before the installation by DHCP, and afterwards as a fixed address.
 # The WAN reaches the internet through QEMU, which needs this to pass on ping.
 sysctl -qw net.ipv4.ping_group_range="0 2147483647"
+# GitHub's runners let no ping out, and the router rightly wants an answer. There this computer answers for one of the addresses it tries.
+if ! ping -c 2 -W 2 1.1.1.1 >/dev/null 2>&1; then echo "no ping to the internet here: 8.8.8.8 is played by this computer"; ip addr add 8.8.8.8/32 dev lo; fi
 cat >"$W/power.sh" <<P
 #!/bin/bash
 # Off without a shutdown, then on.
