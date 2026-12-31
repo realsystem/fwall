@@ -1,0 +1,57 @@
+---
+fwall__state_dir: /var/lib/realsystem
+fwall__state_file: /var/lib/realsystem/fwall.json
+fwall__helper: /usr/local/lib/realsystem/fwall-transaction
+fwall__example: "{{ lookup('ansible.builtin.file', 'config.env.example') }}"
+
+# Every key of config.env.example. ansible/tests/settings_test.py checks that none is missing.
+fwall__settings:
+  HOSTNAME: "{{ fwall_hostname }}"
+  DOMAIN: "{{ fwall_domain }}"
+  TIMEZONE: "{{ fwall_timezone }}"
+  WAN_IF: "{{ fwall_wan_if }}"
+  WAN_TYPE: "{{ fwall_wan_type }}"
+  WAN_MAC: "{{ fwall_wan_mac }}"
+  LAN_SFP_IF: "{{ fwall_lan_sfp_if }}"
+  LAN_MAC: "{{ fwall_lan_mac }}"
+  LAN_UNTAGGED_MAIN: "{{ fwall_lan_untagged_main | bool | ternary('yes', 'no') }}"
+  MGMT_MAC: "{{ fwall_mgmt_mac }}"
+  MGMT_DHCP: "{{ fwall_mgmt_dhcp | bool | ternary('yes', 'no') }}"
+  ISP_GW_IP: "{{ fwall_isp_gw_ip }}"
+  MAIN_VLAN: "{{ fwall_main_vlan }}"
+  MAIN_GW_CIDR: "{{ fwall_main_gw_cidr }}"
+  MAIN_POOL: "{{ fwall_main_pool }}"
+  LAB_VLAN: "{{ fwall_lab_vlan }}"
+  LAB_GW_CIDR: "{{ fwall_lab_gw_cidr }}"
+  LAB_POOL: "{{ fwall_lab_pool }}"
+  IOT_VLAN: "{{ fwall_iot_vlan }}"
+  IOT_GW_CIDR: "{{ fwall_iot_gw_cidr }}"
+  IOT_POOL: "{{ fwall_iot_pool }}"
+  OOB_VLAN: "{{ fwall_oob_vlan }}"
+  OOB_GW_CIDR: "{{ fwall_oob_gw_cidr }}"
+  OOB_POOL: "{{ fwall_oob_pool }}"
+  ADMIN_IPS: "{{ fwall_admin_ips | join(',') }}"
+  NVR_IP: "{{ fwall_nvr_ip }}"
+  SIEM_SERVER_IP: "{{ fwall_siem_server_ip }}"
+  PROMETHEUS_IP: "{{ fwall_prometheus_ip }}"
+  WG_ENABLE: "{{ fwall_wg_enable | bool | ternary('yes', 'no') }}"
+  WG_PORT: "{{ fwall_wg_port }}"
+  WG_GW_CIDR: "{{ fwall_wg_gw_cidr }}"
+  WG_ADMIN_IPS: "{{ fwall_wg_admin_ips | join(',') }}"
+  TAILSCALE_ENABLE: "{{ fwall_tailscale_enable | bool | ternary('yes', 'no') }}"
+  SURICATA_SOURCE: "{{ fwall_suricata_source }}"
+  SURICATA_CPUS: "{{ fwall_suricata_cpus | join(',') }}"
+  IPS_EAST_WEST: "{{ fwall_ips_east_west | bool | ternary('yes', 'no') }}"
+  DNS_BLOCKLIST_URL: "{{ fwall_dns_blocklist_url }}"
+  SIEM_TYPE: "{{ fwall_siem_type }}"
+  SIEM_PORT: "{{ fwall_siem_port }}"
+  WEBHOOK_URL: "{{ fwall_webhook_url }}"
+  VECTOR_VERSION: "{{ fwall_vector_version }}"
+  VECTOR_SHA256: "{{ fwall_vector_sha256 }}"
+
+# Read by look.yml. Holds the webhook secret: only for tasks with no_log.
+fwall__config: |
+  # Written by the Ansible role realsystem.fwall.router. Change the variables there, not this file.
+  {% for key, value in fwall__settings.items() %}
+  {{ key }}={{ value }}
+  {% endfor %}

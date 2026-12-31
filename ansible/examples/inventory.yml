@@ -1,0 +1,23 @@
+---
+# Example with documentation addresses. Replace every value.
+all:
+  children:
+    routers:
+      hosts:
+        router:
+          # Best over the management port: its rules never change.
+          ansible_host: 192.0.2.10
+          ansible_user: admin
+      vars:
+        fwall_version: "0123456789abcdef0123456789abcdef01234567"
+        fwall_wan_mac: "02:00:00:00:00:01"
+        fwall_lan_mac: "02:00:00:00:00:02"
+        fwall_mgmt_mac: "02:00:00:00:00:03"
+        fwall_mgmt_dhcp: true
+        fwall_isp_gw_ip: 192.168.1.254
+        fwall_admin_ips: [10.10.10.20]
+        fwall_nvr_ip: 10.10.20.31
+        fwall_siem_server_ip: 10.10.20.40
+        fwall_prometheus_ip: 10.10.20.42
+        # There is no log server yet, so the example value may stay.
+        fwall_accept_example_values: [siem_server_ip]

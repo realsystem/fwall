@@ -1,0 +1,75 @@
+---
+- name: Undo what a power cut left half done
+  when: fwall__now.leftover and not ansible_check_mode
+  block:
+    - name: Start the undo
+      ansible.builtin.command:
+        argv: ["{{ fwall__helper }}", recover]
+      changed_when: true
+
+    - name: Wait for it
+      ansible.builtin.include_tasks: look.yml
+      vars:
+        fwall__patient: true
+
+    - name: Stop if that failed
+      ansible.builtin.assert:
+        that: not fwall__now.leftover and fwall__now.pending | length == 0
+        fail_msg: "An interrupted run could not be undone. See {{ fwall__state_dir }}/fwall.transaction/log on the router."
+        quiet: true
+
+- name: Set an unreadable state file aside
+  ansible.builtin.command:
+    argv: [mv, -n, "{{ fwall__state_file }}", "{{ fwall__state_file }}.unreadable-{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"]
+  when: fwall__now.state.status == 'unreadable'
+  changed_when: true
+
+- name: Report the unreadable state file
+  ansible.builtin.debug:
+    msg: "{{ fwall__state_file }} was not readable. It is kept beside it with a time stamp, and the installer runs again."
+  when: fwall__now.state.status == 'unreadable'
+
+- name: Install git and ethtool
+  ansible.builtin.apt:
+    name: "{{ fwall__now.missing_tools }}"
+    update_cache: true
+  when: fwall__now.missing_tools | length > 0
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ fwall_checkout_dir | dirname }}"
+    - "{{ fwall__state_dir }}"
+    - "{{ fwall__helper | dirname }}"
+
+- name: Fetch the wanted version
+  ansible.builtin.git:
+    repo: "{{ fwall_repo_url }}"
+    dest: "{{ fwall_checkout_dir }}"
+    version: "{{ fwall_version }}"
+    force: false
+  register: fwall__git
+  when: fwall__now.checkout.head != fwall_version
+  # Contacting the server is no change by itself.
+  changed_when: fwall__git.before | default('', true) != fwall__git.after | default('?', true)
+
+- name: Remember the exact commit
+  ansible.builtin.set_fact:
+    fwall__commit: "{{ (fwall__git is skipped) | ternary(fwall_version, fwall__git.after | default(fwall_version, true)) }}"
+
+- name: Compare this version with what the router runs
+  ansible.builtin.include_tasks: look.yml
+  vars:
+    fwall_version: "{{ fwall__commit }}" # noqa: var-naming
+
+- name: Stop if the files cannot be rendered
+  ansible.builtin.assert:
+    that: fwall__now.plan.error is not defined
+    fail_msg: "render.py of this version refuses the settings: {{ fwall__now.plan.error | default('') }}"
+    quiet: true
+  when: fwall__now.plan is not none

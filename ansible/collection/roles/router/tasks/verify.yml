@@ -1,0 +1,31 @@
+---
+- name: Ask the router whether everything works
+  ansible.builtin.command:
+    argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', 'probe.py') }}"]
+    stdin: >-
+      {{ {'gate': false, 'require_wan': fwall_require_wan | bool, 'ignore': fwall_verify_ignore,
+          'siem': 'siem_server_ip' not in fwall_accept_example_values,
+          'vector_version': fwall_vector_version | default('')} | to_json }}
+  register: fwall__probe
+  changed_when: false
+  check_mode: false
+  # Suricata needs minutes to load its rules, and fwall-health looks once a minute.
+  until: fwall__probe.rc == 0 and (fwall__probe.stdout | from_json).problems == []
+  retries: "{{ ansible_check_mode | ternary(0, 30) }}"
+  delay: 10
+  failed_when: false
+
+- name: Report warnings
+  ansible.builtin.debug:
+    msg: "{{ (fwall__probe.stdout | from_json).warnings }}"
+  when: fwall__probe.rc == 0 and (fwall__probe.stdout | from_json).warnings | length > 0
+
+- name: Fail if something does not work
+  ansible.builtin.assert:
+    that: fwall__probe.rc == 0 and (fwall__probe.stdout | from_json).problems == []
+    fail_msg: >-
+      The router does not work as it should:
+      {{ (fwall__probe.rc == 0) | ternary((fwall__probe.stdout | default('{}', true) | from_json).problems | default([]) | join('; '),
+         fwall__probe.stderr | default('')) }}
+    success_msg: >-
+      Services, firewall, WAN, DNSSEC and health are good.

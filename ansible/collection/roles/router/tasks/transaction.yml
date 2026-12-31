@@ -1,0 +1,89 @@
+---
+# The connection can die at any moment here. The work runs on the router as fwall-transaction.service, which undoes
+# everything unless "commit" arrives over a new SSH login.
+- name: Install the helper
+  ansible.builtin.copy:
+    src: fwall-transaction
+    dest: "{{ fwall__helper }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the wanted settings
+  ansible.builtin.copy:
+    content: "{{ fwall__config }}"
+    dest: "{{ fwall__state_dir }}/fwall.candidate.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Choose an ID for this run
+  ansible.builtin.set_fact:
+    fwall__id: "{{ lookup('ansible.builtin.password', '/dev/null', length=16, chars=['ascii_lowercase', 'digits']) }}"
+
+- name: "Start install.sh {{ fwall__kind }} in the background" # noqa: name[template]
+  ansible.builtin.command:
+    argv: ["{{ fwall__helper }}", start, "{{ fwall__id }}", "{{ fwall__kind }}", "{{ fwall_checkout_dir }}"]
+  changed_when: true
+  timeout: 120
+
+- name: Wait until it is done, or waits for confirmation
+  ansible.builtin.include_tasks: poll.yml
+  vars:
+    fwall__until: [waiting, done, failed, broken]
+
+- name: Prove a new login and a working router, then keep the change
+  ansible.builtin.include_tasks: confirm.yml
+  when: fwall__phase == 'waiting'
+
+- name: Wait for the end
+  ansible.builtin.include_tasks: poll.yml
+  vars:
+    fwall__until: [done, failed, broken]
+  when: fwall__phase == 'waiting'
+
+- name: Explain a failure
+  when: fwall__phase != 'done'
+  block:
+    - name: Read the reason
+      ansible.builtin.command:
+        argv: ["{{ fwall__helper }}", reason, "{{ fwall__id }}"]
+      register: fwall__reason
+      timeout: 60
+      changed_when: false
+      failed_when: false
+
+    - name: Look at the router after the undo
+      ansible.builtin.command:
+        argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', 'probe.py') }}"]
+        stdin: "{{ {'gate': true, 'require_wan': fwall_require_wan | bool} | to_json }}"
+      register: fwall__gate
+      timeout: 60
+      changed_when: false
+      until: (fwall__gate.stdout | default('{}', true) | from_json).problems | default(['?']) == []
+      retries: 6
+      delay: 5
+      failed_when: false
+      when: fwall__kind == 'deploy'
+
+    - name: Fail
+      ansible.builtin.fail:
+        msg: >-
+          The change was not kept: {{ fwall__reason.stdout | default('') or fwall__phase }}.
+          {% if fwall__phase == 'failed' %}The router is back to its earlier version and settings.
+          {% else %}The router could NOT be put back completely. Check it now: fwall-net status, fwall-fw status.{% endif %}
+          {% if fwall__kind == 'deploy' %}Check after the undo:
+          {{ (fwall__gate.stdout | default('{}', true) | from_json).problems | default(['no answer']) | join('; ') or 'it works' }}.{% endif %}
+          Full log on the router: {{ fwall__state_dir }}/fwall.last/log
+
+- name: Look at the result
+  ansible.builtin.include_tasks: look.yml
+  vars:
+    fwall_version: "{{ fwall__commit }}" # noqa: var-naming
+
+- name: Stop if the router does not have what was deployed
+  ansible.builtin.assert:
+    that: fwall__now.installed and fwall__now.plan.files == []
+    fail_msg: "install.sh reported success, but these files are not as wanted: {{ fwall__now.plan.files | default([]) | join(', ') }}"
+    quiet: true

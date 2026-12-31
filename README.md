@@ -57,6 +57,9 @@ sudo fwall-fw confirm                # from a NEW ssh login: keep it
 | `deploy` | Applies changed settings to a running router |
 | `restore` | Undoes the last deploy, or the installation (then reboot) |
 
+**With Ansible:** the role [`realsystem.fwall.router`](ansible/collection/roles/router/README.md) wraps `install.sh`. It keeps a
+change only after it has logged in again and seen the router work.
+
 ## Status
 
 | Tested | Where |
@@ -135,6 +138,7 @@ Replies to allowed connections always pass. `tests/vm/matrix.py` checks this tab
 | `config.env.example`, `configure.py`, `wifi.py`, `render.py`, `install.sh` | Settings, guided setup, templating, installation |
 | `rootfs/` | Every file as it lands on the router |
 | `server/` | Prometheus scrape config and alert rules |
+| `ansible/` | Ansible collection, example playbook and its tests |
 | `docs/architecture.md` | Design decisions, including NFQUEUE versus AF_PACKET |
 | `docs/runbook.md` | Installation, ISP gateway settings, cutover, rollback |
 | `docs/operations.md` | IDS→IPS switch, VPN, DNS, logs, commands, tuning |

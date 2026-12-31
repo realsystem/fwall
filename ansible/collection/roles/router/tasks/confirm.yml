@@ -1,0 +1,48 @@
+---
+- name: Prove a new login and a working router, then keep the change
+  ignore_unreachable: true
+  block:
+    - name: Drop the old connection
+      ansible.builtin.meta: reset_connection
+
+    - name: Log in again
+      ansible.builtin.wait_for_connection:
+        connect_timeout: 5
+        sleep: 2
+        timeout: 80
+      timeout: 100
+
+    - name: Ask whether the router works
+      ansible.builtin.command:
+        argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', 'probe.py') }}"]
+        stdin: "{{ {'gate': true, 'require_wan': fwall_require_wan | bool} | to_json }}"
+      register: fwall__gate
+      timeout: 60
+      changed_when: false
+      until: fwall__gate.stdout is defined and (fwall__gate.stdout | default('{}', true) | from_json).problems | default(['?']) == []
+      retries: 6
+      delay: 3
+      failed_when: false
+
+    - name: Confirm over the new login
+      ansible.builtin.command:
+        argv: ["{{ fwall__helper }}", commit, "{{ fwall__id }}"]
+      register: fwall__commit_result
+      timeout: 60
+      when: fwall__gate.stdout is defined and (fwall__gate.stdout | default('{}', true) | from_json).problems | default(['?']) == []
+      changed_when: true
+      failed_when: false
+
+    # Sent only if nothing was confirmed. If the login is what broke, the router undoes the change by itself.
+    - name: Ask for the undo at once if the router does not work
+      ansible.builtin.command:
+        argv: ["{{ fwall__helper }}", abort, "{{ fwall__id }}",
+               "after the change: {{ (fwall__gate.stdout | default('{}', true) | from_json).problems | default(['no answer']) | join('; ') }}"]
+      timeout: 60
+      when: fwall__commit_result is skipped and fwall__gate is not unreachable
+      changed_when: true
+      failed_when: false
+  rescue:
+    - name: No new login was possible
+      ansible.builtin.debug:
+        msg: The router did not accept a new login after the change. Waiting for it to undo the change by itself.

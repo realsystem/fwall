@@ -1,0 +1,51 @@
+---
+# Required, without a default: fwall_version, fwall_wan_mac, fwall_isp_gw_ip, fwall_admin_ips,
+# fwall_nvr_ip, fwall_siem_server_ip, fwall_prometheus_ip. Every option is described in meta/argument_specs.yml.
+fwall_repo_url: https://github.com/realsystem/fwall.git
+fwall_checkout_dir: /opt/realsystem/fwall
+fwall_allow_unpinned: false
+fwall_allow_first_install: false
+fwall_allow_reboot: false
+fwall_allow_adoption_changes: false
+fwall_accept_example_values: []
+fwall_firewall_allow: []
+fwall_require_wan: true
+fwall_verify_ignore: []
+
+# The router's settings, one for each key of config.env.example.
+fwall_hostname: fwall
+fwall_domain: home.arpa
+fwall_timezone: America/Los_Angeles
+fwall_wan_if: wan0
+fwall_wan_type: ethernet
+fwall_lan_sfp_if: lan0
+fwall_lan_mac: ""
+fwall_lan_untagged_main: false
+fwall_mgmt_mac: ""
+fwall_mgmt_dhcp: false
+fwall_main_vlan: 10
+fwall_main_gw_cidr: 10.10.10.1/24
+fwall_main_pool: 10.10.10.100-10.10.10.239
+fwall_lab_vlan: 20
+fwall_lab_gw_cidr: 10.10.20.1/24
+fwall_lab_pool: 10.10.20.100-10.10.20.239
+fwall_iot_vlan: 30
+fwall_iot_gw_cidr: 10.10.30.1/24
+fwall_iot_pool: 10.10.30.100-10.10.30.239
+fwall_oob_vlan: 99
+fwall_oob_gw_cidr: 10.10.99.1/24
+fwall_oob_pool: 10.10.99.100-10.10.99.199
+fwall_wg_enable: true
+fwall_wg_port: 51820
+fwall_wg_gw_cidr: 10.10.200.1/24
+fwall_wg_admin_ips: []
+fwall_tailscale_enable: false
+fwall_suricata_source: ppa
+fwall_suricata_cpus: [1, 2, 3]
+fwall_ips_east_west: false
+fwall_dns_blocklist_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/rpz/pro.txt
+fwall_siem_type: loki
+fwall_siem_port: 3100
+fwall_webhook_url: ""
+fwall_vector_version: 0.63.0
+fwall_vector_sha256: e895864f73aecf91aa0dd568715cbe7baa95746cd04480200e66157a832a1bcd

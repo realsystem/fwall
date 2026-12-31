@@ -1,0 +1,195 @@
+#!/bin/bash
+# Runs one fwall installation or deploy so that it either gets confirmed from a new login, or undoes itself.
+#   fwall-transaction start ID install|deploy CHECKOUT    begin, in the background
+#   fwall-transaction status ID       working | waiting | done | failed | broken | none
+#   fwall-transaction reason ID       why it failed
+#   fwall-transaction commit ID       keep it; run it from a NEW login
+#   fwall-transaction abort ID WHY    undo it now
+#   fwall-transaction recover         undo what a power cut left half done
+# Put here by the Ansible role realsystem.fwall.router. It only calls install.sh, fwall-net and fwall-fw.
+# Their own rollback timers (120 s) stay the first line of defence. This adds the changes that
+# they do not cover, such as sshd or DNS settings, and puts config.env back.
+set -uo pipefail
+S=/var/lib/realsystem
+T=$S/fwall.transaction
+LAST=$S/fwall.last
+NEW=$S/fwall.candidate.env
+BACKUPS=/var/backups/fwall
+STAGED=/var/lib/fwall/staged
+NETPENDING=/var/lib/fwall/net-pending
+FWPENDING=/var/lib/fwall/nft/pending
+MANIFEST=/var/lib/fwall/manifest
+UNIT=fwall-transaction
+WAIT=150   # longer than fwall's own timers, so those act first
+export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+die() { echo "fwall-transaction: $*" >&2; exit 1; }
+log() { echo "$*"; logger -t fwall-transaction -- "$*" 2>/dev/null || true; }
+[ "$(id -u)" = 0 ] || die "must run as root"
+umask 022   # install.sh writes files that every user must read; the secrets are in directories with mode 0700
+lock() { exec 9>/run/fwall-transaction.lock; flock -w 60 9 || die "busy"; }
+unlock() { exec 9>&-; }
+put() { printf '%s\n' "$2" >"$T/$1.tmp" && sync && mv "$T/$1.tmp" "$T/$1"; }
+field() { cat "$T/$1" 2>/dev/null; }
+newest() { readlink -e $BACKUPS/last || true; }
+firewall_differs() { [ -d $STAGED ] && ! { diff -rq /etc/nftables.d $STAGED/nftables.d && cmp -s /etc/nftables.conf $STAGED/nftables.conf; } >/dev/null; }
+
+# The SSH connection this command came in on. sudo may have dropped it, so ask the parents.
+connection() {
+	local p=$$ c
+	while [ "${p:-0}" -gt 1 ]; do
+		c=$(tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | sed -n 's/^SSH_CONNECTION=//p')
+		[ -z "$c" ] || { echo "$c"; return; }
+		p=$(awk '/^PPid:/{print $2}' "/proc/$p/status" 2>/dev/null)
+	done
+}
+
+# Whether every file of a backup is back to what it was.
+restored() {
+	local f
+	while IFS= read -r f; do
+		if [ -e "$1/files/$f" ]; then cmp -s "$1/files/$f" "/$f" || return 1; else [ ! -e "/$f" ] || return 1; fi
+	done <"$1/changed"
+}
+
+finish() { # PHASE [REASON]
+	put reason "${2:-}"; put phase "$1"
+	rm -rf $LAST; mv $T $LAST; rm -f $NEW $LAST/config.env
+	log "$(cat $LAST/kind) $1${2:+: $2}"
+}
+
+undo() { # REASON. Called with the lock held.
+	local why=$1 c bk ok=1
+	put phase undoing; log "undoing: $why"
+	c=$(field checkout)
+	if [ "$(field kind)" = install ]; then
+		if [ -e $MANIFEST ]; then
+			(cd "$c" && ./install.sh restore) || ok=
+			[ ! -e $MANIFEST ] || ok=
+		fi
+	else
+		if [ -e $FWPENDING ]; then fwall-fw rollback || ok=; fi
+		bk=$(field backup)
+		if [ -z "$bk" ] && [ "$(newest)" != "$(field before)" ]; then bk=$(newest); fi
+		if [ -n "$bk" ] && { [ -e $NETPENDING ] || ! restored "$bk"; }; then
+			bash "$c/rootfs/usr/local/sbin/fwall-net" restore "$bk" || ok=
+			restored "$bk" || ok=
+		fi
+		# Nothing may be left that a later "fwall-fw apply" would load by surprise.
+		if [ -d $STAGED ]; then rm -rf $STAGED/nftables.d; cp -r /etc/nftables.conf /etc/nftables.d $STAGED/ || ok=; fi
+		if [ -s $T/hostname ]; then cp $T/hostname /etc/hostname; hostname "$(cat $T/hostname)"; fi
+		if [ -s $T/localtime ]; then ln -sfn "$(field localtime)" /etc/localtime; fi
+		if [ -e $NETPENDING ] || [ -e $FWPENDING ]; then ok=; fi
+	fi
+	if [ -e $T/config.env ]; then cp -p $T/config.env "$c/config.env"; else rm -f "$c/config.env"; fi
+	sync
+	if [ -n "$ok" ]; then finish failed "$why"; else finish broken "$why. Undoing it had errors too"; fi
+}
+
+errors() { grep -hE 'ERROR|rejected|refused|^render:' "$T/log" | tail -5 | tr '\n' ' '; }
+
+run() {
+	local c rc bk net='' fw='' i
+	c=$(field checkout)
+	cd "$c" || { lock; undo "no $c"; return; }
+	if [ "$(field kind)" = install ] && [ -e $MANIFEST ]; then
+		# Installed but never booted, and the settings changed. Start over, so that one
+		# "restore" still brings back the original system.
+		./install.sh restore || { lock; undo "cannot undo the earlier installation: $(errors)"; return; }
+	fi
+	install -m 0600 $NEW config.env; sync
+	./install.sh "$(field kind)"; rc=$?
+	bk=$(newest); if [ "$bk" != "$(field before)" ]; then put backup "$bk"; else bk=; fi
+	if [ $rc != 0 ]; then lock; undo "install.sh $(field kind) failed: $(errors)"; return; fi
+	if [ "$(field kind)" = install ]; then lock; finish 'done'; return; fi
+	[ ! -e $NETPENDING ] || net=1
+	if firewall_differs; then
+		SSH_CONNECTION=$(field ssh) fwall-fw apply -t 120 || { lock; undo "the firewall was refused: $(errors)"; return; }
+		fw=1
+	fi
+	if [ -z "$bk$net$fw" ]; then lock; finish 'done'; return; fi
+	put net "$net"; put fw "$fw"; put phase waiting
+	log "waiting for a new login to confirm${net:+, with a network change}${fw:+, with a firewall change}"
+	for ((i = 0; i < WAIT; i++)); do
+		sleep 1; lock
+		if [ "$(field phase)" = committed ]; then finish 'done'; return; fi
+		if [ -e $T/abort ]; then undo "$(field abort)"; return; fi
+		if [ -n "$net" ] && [ ! -e $NETPENDING ]; then undo "nobody confirmed the network change in 120 s, fwall rolled it back"; return; fi
+		if [ -n "$fw" ] && [ ! -e $FWPENDING ]; then undo "nobody confirmed the firewall change in 120 s, fwall rolled it back"; return; fi
+		unlock
+	done
+	lock
+	if [ "$(field phase)" = committed ]; then finish 'done'; else undo "nobody confirmed the change in $WAIT s"; fi
+}
+
+# After a power cut in the middle nobody may be able to log in to undo the change, so the router does it at boot.
+# The unit stays, and does nothing while there is no unfinished run.
+boot_unit() {
+	local u=/etc/systemd/system/$UNIT-boot.service
+	[ ! -f $u ] || return 0
+	cat >$u <<-U
+		[Unit]
+		Description=Undo an fwall change that a power cut interrupted
+		ConditionPathExists=$T
+		After=systemd-networkd.service nftables.service unbound.service kea-dhcp4-server.service ssh.service
+
+		[Service]
+		Type=exec
+		ExecStart=$(readlink -f "$0") undo-leftover
+
+		[Install]
+		WantedBy=multi-user.target
+	U
+	systemctl daemon-reload; systemctl enable --quiet $UNIT-boot.service
+}
+
+mine() { [ "$(field id)" = "${1:?}" ]; }
+background() {
+	systemctl reset-failed $UNIT.service 2>/dev/null
+	systemd-run --quiet --collect --unit=$UNIT --setenv=HOME=/root "$(readlink -f "$0")" "$1" || die "cannot start, or another run is active"
+}
+
+case ${1:-} in
+start)
+	[ $# = 4 ] || die "usage: start ID KIND CHECKOUT"
+	case $3 in install | deploy) ;; *) die "kind?" ;; esac
+	[ -f $NEW ] || die "no $NEW"
+	lock
+	[ ! -e $T ] || die "an earlier run is not finished"
+	if [ -e $NETPENDING ] || [ -e $FWPENDING ]; then die "someone else's change is waiting for confirmation"; fi
+	boot_unit || die "cannot prepare the undo after a power cut"
+	rm -rf $T.new; mkdir -m 0700 $T.new
+	printf '%s\n' "$2" >$T.new/id; printf '%s\n' "$3" >$T.new/kind; printf '%s\n' "$4" >$T.new/checkout
+	newest >$T.new/before; connection >$T.new/ssh; echo working >$T.new/phase
+	cp /etc/hostname $T.new/hostname; readlink /etc/localtime >$T.new/localtime
+	[ ! -f "$4/config.env" ] || cp -p "$4/config.env" $T.new/config.env
+	sync; mv $T.new $T; sync
+	unlock
+	(background run) || { rm -rf $T; exit 1; } ;;
+run) run >$T/log 2>&1 9>&- ;;
+status)
+	if mine "$2"; then
+		case $(field phase) in waiting) echo waiting ;; *) echo working ;; esac
+	elif [ "$(cat $LAST/id 2>/dev/null)" = "$2" ]; then cat $LAST/phase
+	else echo none; fi ;;
+reason) [ "$(cat $LAST/id 2>/dev/null)" = "${2:?}" ] && cat $LAST/reason ;;
+commit)
+	lock
+	if ! mine "$2" || [ "$(field phase)" != waiting ]; then die "nothing of this run waits for confirmation"; fi
+	was=$(field ssh); now=$(connection)
+	if [ -z "$was" ] || [ -z "$now" ] || [ "$was" = "$now" ]; then die "this is not a new SSH login, so it proves nothing"; fi
+	bad() { put abort "$*"; die "$*"; }
+	# The network first: if either fails, everything can still be undone.
+	if [ -n "$(field net)" ]; then fwall-net confirm || bad "the network change could not be confirmed"; fi
+	if [ -n "$(field fw)" ]; then SSH_CONNECTION=$now fwall-fw confirm || bad "the firewall change could not be confirmed"; fi
+	put phase committed; sync ;;
+abort) lock; mine "$2" || die "not running"; put abort "${3:-aborted}" ;;
+recover)
+	[ -e $T ] || exit 0
+	background undo-leftover ;;
+undo-leftover)
+	lock
+	[ -e $T ] || exit 0
+	if [ "$(field phase)" = committed ]; then finish 'done'
+	else undo "the run was interrupted, probably by a power cut" >>$T/log 2>&1; fi ;;
+*) sed -n '2,8p' "$0"; exit 2 ;;
+esac
