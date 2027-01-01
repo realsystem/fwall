@@ -10,6 +10,7 @@ for f in render.py config.env.example; do
 done
 python3 tests/render_test.py
 python3 tests/configure_test.py
+python3 tests/daemons_test.py
 # shellcheck disable=SC2046
 shellcheck -S warning -e SC1091 install.sh tests/*.sh tests/vm/*.sh ansible/tests/*.sh ansible/collection/roles/router/files/fwall-transaction $(grep -rl '^#!/bin/bash' rootfs/usr/local/sbin)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

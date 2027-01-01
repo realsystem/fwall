@@ -77,10 +77,10 @@ def mgmt_clash(c, cards):
     for link in json.loads(run("ip", "-j", "-4", "addr").stdout or "[]"):
         nets.setdefault(cards.get(link["ifname"]), []).extend(
             ip.IPv4Interface(f"{a['local']}/{a['prefixlen']}").network for a in link["addr_info"] if a["scope"] == "global")
-    others = {f"{z}_GW_CIDR": ip.IPv4Network(c[f"{z}_NET"]) for z in ("MAIN", "LAB", "IOT", "OOB")}
-    others.update({"the WAN card": n for n in nets.get(c["WAN_MAC"], [])})
+    others = [(f"{z}_GW_CIDR", ip.IPv4Network(c[f"{z}_NET"])) for z in ("MAIN", "LAB", "IOT", "OOB")]
+    others += [("the WAN card", n) for n in nets.get(c["WAN_MAC"], [])]
     for n in nets.get(c["MGMT_MAC"], []):
-        for name, o in others.items():
+        for name, o in others:
             if n.overlaps(o) and str(n) != "192.168.254.0/24":
                 return f"the management port is in {n}, and so is {name}"
     return None

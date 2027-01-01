@@ -55,3 +55,7 @@ fwall__config: |
   {% for key, value in fwall__settings.items() %}
   {{ key }}={{ value }}
   {% endfor %}
+
+# What repair.yml starts again when it is enabled and does not run: the units probe.py asks for, without nftables. settings_test.py compares them.
+fwall__units: [systemd-networkd, unbound, kea-dhcp4-server, ssh, chrony, suricata, vector, prometheus-node-exporter, fwall-responder,
+               fwall-nfq-watchdog, fwall-health.timer, fwall-metrics.timer, fwall-logrotate.timer, fwall-blocklist.timer, fwall-rules.timer]

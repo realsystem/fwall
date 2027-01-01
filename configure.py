@@ -8,7 +8,6 @@ is valid.
 """
 import ipaddress as ip
 import getpass
-import json
 import os
 import pathlib
 import pwd

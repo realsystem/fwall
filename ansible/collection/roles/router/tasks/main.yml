@@ -49,6 +49,12 @@
   ansible.builtin.include_tasks: reboot.yml
   when: not ansible_check_mode
 
+- name: Repair what does not run as the files say
+  ansible.builtin.include_tasks: repair.yml
+  when:
+    - fwall__now.booted
+    - not (ansible_check_mode and fwall__run)
+
 - name: Prove that the router works
   ansible.builtin.include_tasks: verify.yml
   when:

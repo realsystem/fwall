@@ -1,0 +1,34 @@
+---
+# The files are right by now. This is about what runs: rules lost or changed by hand, services that were stopped.
+# Rules are compared with /etc/nftables.conf, loaded into an empty network namespace. A change that waits for confirmation is not touched.
+- name: Compare what runs with the files
+  ansible.builtin.shell: |
+    if [ ! -e /var/lib/fwall/nft/pending ]; then
+      want=$(unshare -n sh -c 'nft -f /etc/nftables.conf && nft -s list table inet fwall') || exit 1
+      [ "$want" = "$(nft -s list table inet fwall 2>/dev/null)" ] && [ "$(cat /run/fwall-fw.state)" = ok ] || echo nftables
+    fi
+    for unit in {{ fwall__units | join(' ') }}; do
+      [ "$(systemctl is-enabled $unit 2>/dev/null)" != enabled ] || systemctl is-active --quiet $unit || echo $unit
+    done
+  register: fwall__broken
+  changed_when: false
+  check_mode: false
+  failed_when: fwall__broken.rc != 0
+
+- name: Report what is going to be repaired
+  ansible.builtin.debug:
+    msg: "{{ ansible_check_mode | ternary('would load or start', 'loads or starts') }} again: {{ fwall__broken.stdout_lines | join(', ') }}"
+  when: fwall__broken.stdout_lines | length > 0
+  changed_when: ansible_check_mode
+
+# Reload, never restart: it replaces the rules in one step and keeps the list of banned addresses.
+- name: Load the firewall again
+  ansible.builtin.command: systemctl reload-or-restart nftables  # noqa command-instead-of-module
+  when: "'nftables' in fwall__broken.stdout_lines"
+  changed_when: true
+
+- name: Start what does not run
+  ansible.builtin.command: "systemctl start {{ item }}"  # noqa command-instead-of-module
+  loop: "{{ fwall__broken.stdout_lines | difference(['nftables']) }}"
+  changed_when: true
+  failed_when: false   # the check that follows names a service that does not start, and why

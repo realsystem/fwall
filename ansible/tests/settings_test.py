@@ -40,5 +40,10 @@ if not options["fwall_webhook_url"].get("no_log"):
     bad.append("the webhook must be no_log")
 if specs["validate"]["options"] != options:
     bad.append("validate must take the same options as main")
+probe = (role / "files/probe.py").read_text()
+asked = set(re.findall(r'"([\w.-]+)"', re.search(r"^CORE = .*?^q = ", probe, re.M | re.S)[0])) - {"nftables"}
+units = set(yaml.safe_load((role / "vars/main.yml").read_text())["fwall__units"])
+if asked != units:
+    bad.append(f"probe.py and fwall__units differ: {asked ^ units}")
 print("\n".join(bad) or "the role covers every setting")
 sys.exit(bool(bad))

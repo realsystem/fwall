@@ -11,6 +11,8 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: |
           printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d && chmod +x /usr/sbin/policy-rc.d
           apt-get update -q
@@ -27,6 +29,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.13" }
       - run: python3 -m venv ~/venv && ~/venv/bin/pip install -q -r ansible/tests/requirements.txt && echo ~/venv/bin >>"$GITHUB_PATH"
       - run: python3 ansible/tests/settings_test.py
       - run: yamllint -c .yamllint .
@@ -45,7 +51,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 } # the VM clones this repository
+        with: { fetch-depth: 0, persist-credentials: false } # the VM clones this repository
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.13" }
       - run: |
           python3 -m venv ~/venv && ~/venv/bin/pip install -q -r ansible/tests/requirements.txt
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils dosfstools

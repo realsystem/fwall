@@ -72,7 +72,7 @@
 
 - name: Check the CPU cores, the SSH key and the WiFi password
   ansible.builtin.assert:
-    that: "{{ item.ok }}"
+    that: item.ok | bool
     fail_msg: "{{ item.msg }}"
     quiet: true
   loop:
