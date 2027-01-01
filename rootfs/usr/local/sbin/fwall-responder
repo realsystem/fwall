@@ -8,8 +8,10 @@ reports what it would have banned.
 import ipaddress as ip
 import json
 import os
+import queue
 import re
 import sys
+import threading
 import time
 
 sys.path.insert(0, "/usr/local/lib/fwall")
@@ -97,7 +99,26 @@ def external(ev, nets):
     return None
 
 
+def sender(waiting):
+    """Notifications go out on their own: with the webhook down each takes seconds, and bans must not wait for that."""
+    while True:
+        try:
+            notify(*waiting.get())
+        except Exception as e:  # noqa: BLE001 - one bad message must not end the thread
+            log(TAG, f"notify: {e}", True)
+        waiting.task_done()
+
+
 def main():
+    waiting = queue.Queue(maxsize=1000)
+    threading.Thread(target=sender, args=(waiting,), daemon=True).start()
+
+    def tell(*message):
+        try:
+            waiting.put_nowait(message)
+        except queue.Full:  # the events themselves are in eve.json
+            log(TAG, f"too many alerts waiting, not sent: {message[1]}", True)
+
     seen, bans, over = {}, [], False
     log(TAG, f"following {EVE}, mode {'ips' if ips_mode() else 'ids'}")
     for line in follow(EVE):
@@ -125,7 +146,7 @@ def main():
                 action += f"; burn-in: would ban {target}"
             elif len(bans) >= MAX_BANS_PER_HOUR:
                 if not over:
-                    notify("critical", "Ban limit reached", "Banning is paused. Check for a bad rule.")
+                    tell("critical", "Ban limit reached", "Banning is paused. Check for a bad rule.")
                 over = True
             else:
                 r = run("nft", "add", "element", "inet", "fwall_dyn", f"ban{target.version}",
@@ -141,8 +162,11 @@ def main():
             continue
         seen[key] = now
         if len(seen) > 5000:
-            seen = {k: t for k, t in seen.items() if now - t < COOLDOWN}
-        notify("critical" if al.get("severity") == 1 else "warning", what, action)
+            # A flood of different alerts: forget the older half even if it is not due, or this runs for every line
+            recent = sorted(seen.items(), key=lambda item: item[1])[-2500:]
+            seen = {k: t for k, t in recent if now - t < COOLDOWN}
+        tell("critical" if al.get("severity") == 1 else "warning", what, action)
+    waiting.join()
 
 
 if __name__ == "__main__":
