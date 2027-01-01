@@ -1,14 +1,16 @@
 name: static
 on: [push, pull_request]
 permissions: { contents: read }
+concurrency: { group: "ci-${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     container:
       image: ubuntu:26.04
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d && chmod +x /usr/sbin/policy-rc.d
           apt-get update -q
@@ -19,3 +21,34 @@ jobs:
           echo "$(sed -n 's/^VECTOR_SHA256=//p' config.env.example)  /tmp/v.deb" | sha256sum -c -
           apt-get install -y -q /tmp/v.deb
       - run: tests/static.sh
+
+  ansible-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m venv ~/venv && ~/venv/bin/pip install -q -r ansible/tests/requirements.txt && echo ~/venv/bin >>"$GITHUB_PATH"
+      - run: python3 ansible/tests/settings_test.py
+      - run: yamllint -c .yamllint .
+        working-directory: ansible
+      - run: |
+          ansible-galaxy collection build collection --output-path /tmp/collection
+          ansible-galaxy collection install /tmp/collection/*.tar.gz
+          ansible-playbook -i examples/inventory.yml examples/site.yml --syntax-check
+          ansible-lint -c .ansible-lint
+        working-directory: ansible
+
+  # A real installation in a VM: install, repeat, change, break, take over.
+  ansible-router:
+    runs-on: ubuntu-latest
+    needs: ansible-lint
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 } # the VM clones this repository
+      - run: |
+          python3 -m venv ~/venv && ~/venv/bin/pip install -q -r ansible/tests/requirements.txt
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils dosfstools
+      - run: sudo env "PATH=$HOME/venv/bin:$PATH" ansible/tests/vm.sh /var/tmp/fwall-vm
+      - if: failure()
+        run: sudo sh -c 'tail -n 60 /var/tmp/fwall-vm/cases/last.log /var/tmp/fwall-vm/vm.log'

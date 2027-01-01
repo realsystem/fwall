@@ -1,0 +1,40 @@
+---
+# Waits for one of the phases in fwall__until and sets fwall__phase. Survives lost connections.
+# When the network of the router goes away, SSH can wait for an answer forever. So every remote task after the start of
+# the change has a "timeout", here and in the files that include this one.
+- name: Reach the router, also after a lost connection
+  ansible.builtin.wait_for_connection:
+    connect_timeout: 5
+    sleep: 3
+    timeout: 300
+  timeout: 360
+
+- name: Wait for the background run
+  ansible.builtin.command:
+    argv: ["{{ fwall__helper }}", status, "{{ fwall__id }}"]
+  register: fwall__poll
+  timeout: 20
+  changed_when: false
+  ignore_unreachable: true
+  ignore_errors: true # noqa: ignore-errors  "failed_when: false" does not cover a "timeout": a connection that hangs is tried again like a lost one
+  until: fwall__poll is unreachable or fwall__poll.stdout | default('') in fwall__until
+  retries: "{{ (fwall__kind == 'install') | ternary(1200, 400) }}"
+  delay: 2
+  failed_when: false
+
+- name: Keep the phase
+  ansible.builtin.set_fact:
+    fwall__phase: "{{ fwall__poll.stdout | default('unreachable') }}"
+    fwall__polls: "{{ fwall__polls | default(0) | int + 1 }}"
+
+- name: Try again after a lost connection
+  ansible.builtin.include_tasks: poll.yml
+  when: fwall__phase == 'unreachable' and fwall__polls | int < 10
+
+- name: Stop if there is no result
+  ansible.builtin.assert:
+    that: fwall__phase in fwall__until
+    fail_msg: >-
+      The run on the router has no result ({{ fwall__phase }}). An unconfirmed change undoes itself within 150 s.
+      Look on the router: journalctl -u fwall-transaction, and {{ fwall__state_dir }}/fwall.last/log
+    quiet: true

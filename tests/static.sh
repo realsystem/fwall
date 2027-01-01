@@ -3,10 +3,15 @@
 # packages installed, root, and a kernel with nft_queue for the queue rules.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The Ansible role has its own copies as real files: a link that leaves the collection is lost when it is installed from git.
+for f in render.py config.env.example; do
+	c=ansible/collection/roles/router/files/$f
+	{ [ ! -L $c ] && cmp $f $c; } || { echo "copy the new $f: cp --remove-destination $f $c"; exit 1; }
+done
 python3 tests/render_test.py
 python3 tests/configure_test.py
 # shellcheck disable=SC2046
-shellcheck -S warning -e SC1091 install.sh tests/*.sh tests/vm/*.sh $(grep -rl '^#!/bin/bash' rootfs/usr/local/sbin)
+shellcheck -S warning -e SC1091 install.sh tests/*.sh tests/vm/*.sh ansible/tests/*.sh ansible/collection/roles/router/files/fwall-transaction $(grep -rl '^#!/bin/bash' rootfs/usr/local/sbin)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 for f in render.py configure.py wifi.py $(grep -rl 'python3$' rootfs/usr/local/sbin) rootfs/usr/local/lib/fwall/*.py; do
 	python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f"; done

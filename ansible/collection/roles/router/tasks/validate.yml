@@ -1,0 +1,128 @@
+---
+# All input and preconditions. Read-only, needs no checkout. The one thing it does is wait, up to 200 s, for a
+# change that is still unconfirmed to end by itself. It never confirms one.
+- name: Check the version
+  ansible.builtin.assert:
+    that: fwall_allow_unpinned | bool or fwall_version is match('^[0-9a-f]{40}$')
+    fail_msg: "fwall_version must be a full commit SHA of 40 characters. For a branch or tag set fwall_allow_unpinned: true."
+    quiet: true
+
+- name: Check that no value has a line break
+  ansible.builtin.assert:
+    that: "fwall__settings.values() | map('string') | select('search', '[\\r\\n]') | list | length == 0"
+    fail_msg: One of the fwall settings contains a line break.
+    quiet: true
+  no_log: true
+
+- name: Check for values left at the example
+  ansible.builtin.assert:
+    that: >-
+      item in fwall_accept_example_values
+      or (fwall__settings[item | upper] | split(',') | map('trim') | sort)
+      != ((fwall__example | regex_search('(?m)^' ~ (item | upper) ~ '=(.*)$', '\\1') | first) | split(',') | sort)
+    fail_msg: >-
+      fwall_{{ item }} is still the example value. Rights in the firewall are tied to this address. Set the real one, or, if
+      there is no such machine, add {{ item }} to fwall_accept_example_values.
+    quiet: true
+  loop: [admin_ips, nvr_ip, siem_server_ip, prometheus_ip]
+
+- name: Look at the machine, and wait for an unfinished change to end
+  ansible.builtin.include_tasks: look.yml
+  vars:
+    fwall__patient: true
+
+- name: Check the settings with fwall's own rules
+  ansible.builtin.assert:
+    that: fwall__now.config_error is none
+    fail_msg: "The settings are refused by render.py: {{ fwall__now.config_error }}"
+    quiet: true
+
+- name: Check the operating system
+  ansible.builtin.assert:
+    that:
+      - fwall__now.os == 'ubuntu 26.04'
+      - fwall__now.arch == 'x86_64'
+    fail_msg: "fwall needs Ubuntu Server 26.04 on x86_64, this is {{ fwall__now.os }} on {{ fwall__now.arch }}."
+    quiet: true
+
+- name: Check that nothing waits for confirmation
+  ansible.builtin.assert:
+    that: fwall__now.pending | length == 0
+    fail_msg: >-
+      Not touching this router: {{ fwall__now.pending | join('; ') }}. This role never confirms a change that it did not make.
+      Look with "fwall-net status" and "fwall-fw status", then confirm it or roll it back.
+    quiet: true
+
+- name: Check that the network cards exist
+  ansible.builtin.assert:
+    that: item.value == '' or item.value | lower in fwall__now.nics.values()
+    fail_msg: >-
+      No network card has {{ item.key }} {{ item.value }}. This machine has:
+      {{ fwall__now.nics | dictsort | map('join', ' = ') | join(', ') }}. Read an address with: ethtool -P NIC
+    quiet: true
+  loop: "{{ {'fwall_wan_mac': fwall_wan_mac, 'fwall_lan_mac': fwall_lan_mac, 'fwall_mgmt_mac': fwall_mgmt_mac} | dict2items }}"
+
+- name: Check that the management port has its own network
+  ansible.builtin.assert:
+    that: fwall__now.mgmt_clash is none
+    fail_msg: >-
+      Nobody could log in over the management port: {{ fwall__now.mgmt_clash }}. Use another network, or, with a route of your
+      own, put it in /etc/systemd/network/20-mgmt.network.d/.
+    quiet: true
+
+- name: Check the CPU cores, the SSH key and the WiFi password
+  ansible.builtin.assert:
+    that: "{{ item.ok }}"
+    fail_msg: "{{ item.msg }}"
+    quiet: true
+  loop:
+    - ok: "{{ fwall_suricata_cpus | map('int') | max < fwall__now.cpus }}"
+      msg: "fwall_suricata_cpus names a core that is not there: this CPU has 0 to {{ fwall__now.cpus - 1 }}."
+    - ok: "{{ fwall__now.ssh_key }}"
+      msg: No authorized_keys file has an SSH key. fwall turns password logins off, so nobody could log in any more.
+    - ok: "{{ fwall_wan_type != 'wifi' or fwall__now.wifi_password }}"
+      msg: "fwall_wan_type is wifi, but no WiFi password is stored. On the machine: sudo ./install.sh setup"
+    - ok: "{{ fwall__now.over_ssh }}"
+      msg: >-
+        This is not an SSH connection. A router change is kept only after a new SSH login has worked, so this role
+        needs one.
+  loop_control:
+    label: "{{ item.ok }}"
+
+- name: Check the access list
+  ansible.builtin.assert:
+    that: fwall__now.allow_errors | length == 0
+    fail_msg: >-
+      fwall has a fixed zone matrix and no list of allowed connections, so this role adds no rules. These entries of
+      fwall_firewall_allow are not allowed by its settings: {{ fwall__now.allow_errors | join('; ') }}
+    quiet: true
+
+- name: Check that a first installation is wanted
+  ansible.builtin.assert:
+    that: fwall__now.installed or fwall_allow_first_install | bool
+    fail_msg: >-
+      fwall is not installed here. The first installation replaces the machine's network setup and firewall. Read
+      docs/runbook.md, have a console at hand, then set fwall_allow_first_install: true.
+    quiet: true
+
+- name: Check the disk before a first installation
+  ansible.builtin.assert:
+    that: fwall__now.installed or fwall__now.var_free_gb >= 10
+    fail_msg: "/var needs at least 10 GB free, it has {{ fwall__now.var_free_gb }} GB."
+    quiet: true
+
+- name: Check that the Suricata source stays the same
+  ansible.builtin.assert:
+    that: not fwall__now.installed or fwall__now.ppa == (fwall_suricata_source == 'ppa')
+    fail_msg: >-
+      This router has Suricata from the {{ fwall__now.ppa | ternary('ppa', 'archive') }}, fwall_suricata_source says
+      {{ fwall_suricata_source }}. Only the first installation installs packages, so a deploy would not change it.
+    quiet: true
+
+- name: Check that the checkout has no local changes
+  ansible.builtin.assert:
+    that: fwall__now.checkout.changes | length == 0 and (fwall__now.checkout.head != '' or not fwall__now.checkout.exists)
+    fail_msg: >-
+      {{ fwall_checkout_dir }} was changed by hand or is not a git checkout, and this role does not throw that away:
+      {{ fwall__now.checkout.changes | join(', ') }}. Move your changes to a fork and set fwall_repo_url.
+    quiet: true

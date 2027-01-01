@@ -1,0 +1,16 @@
+---
+namespace: realsystem
+name: fwall
+version: 0.1.0
+readme: README.md
+authors:
+  - realsystem
+description: Install, change and check the fwall home router, with automatic rollback of a bad change.
+license: [Apache-2.0]
+tags: [networking, security, firewall, linux]
+dependencies: {}
+repository: https://github.com/realsystem/fwall
+documentation: https://github.com/realsystem/fwall/blob/main/ansible/collection/README.md
+homepage: https://github.com/realsystem/fwall
+issues: https://github.com/realsystem/fwall/issues
+build_ignore: []

@@ -1,0 +1,20 @@
+---
+# ansible-playbook -i inventory.yml site.yml --check --diff     what would change
+# ansible-playbook -i inventory.yml site.yml                    do it
+# ansible-playbook -i inventory.yml site.yml --tags never,compare -e fwall_compare_config=/home/me/fwall/config.env
+- name: Home router
+  hosts: routers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install, change and check the router
+      ansible.builtin.include_role:
+        name: realsystem.fwall.router
+
+    - name: Only compare an existing config.env with the variables
+      ansible.builtin.include_role:
+        name: realsystem.fwall.router
+        tasks_from: compare
+        apply:
+          tags: [compare]
+      tags: [never, compare]

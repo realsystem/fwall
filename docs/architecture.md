@@ -127,3 +127,16 @@ Without a LAN card, `lan0` is a dummy device. Everything else runs unchanged on 
 - **`fwall-responder`** instead of CrowdSec. Ubuntu packages CrowdSec 1.4.6, which is years old,
   and nothing on this router faces the internet for CrowdSec to watch.
 - **No flowtable offload.** It would skip the `forward` hook, and Suricata with it.
+
+## Changes made by Ansible
+
+The role runs a deploy as a transaction: `fwall-transaction.service` on the router, one new login, then confirm.
+
+- **The router decides, not the controller.** If the controller, its connection or its power is gone, nobody has to
+  come back to undo a change.
+- **fwall's own timers come first** (120 s). The service only adds what they do not cover: SSH, DNS and other files, which
+  a deploy by hand applies without asking.
+- **No rules from outside.** The zone matrix stays the only source of the firewall. The role checks a wanted
+  connection against it and adds nothing.
+- **Alternative not taken:** confirm in the same SSH session. Established connections always pass, so that proves nothing.
+- **Revisit** if fwall gets per-host rules, or if `install.sh deploy` learns to undo all its files by itself.

@@ -1,0 +1,73 @@
+---
+- name: Check all input and the machine
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Get the wanted version
+  ansible.builtin.include_tasks: prepare.yml
+
+- name: Decide
+  ansible.builtin.set_fact:
+    fwall__run: >-
+      {{ not (fwall__now.state.status == 'ok' and fwall__now.state.settings_match and fwall__now.state.version == fwall__commit)
+         and not (fwall__now.managed and fwall__now.installed and not fwall__now.booted
+                  and fwall__now.differences == [] and fwall__now.plan.files | default(['?']) == [])
+         or fwall__now.plan.files | default([]) | length > 0
+         or (fwall__now.installed and fwall__now.vector != fwall_vector_version)
+         or fwall__now.leftover }}
+    fwall__kind: "{{ fwall__now.booted | ternary('deploy', 'install') }}"
+
+- name: Report what is going to change
+  ansible.builtin.debug:
+    msg:
+      action: "install.sh {{ fwall__kind }}"
+      version: "{{ fwall__now.state.version or 'unknown' }} -> {{ fwall__commit }}"
+      settings: "{{ fwall__now.differences | default('all, there is no config.env of this role yet', true) }}"
+      files: "{{ fwall__now.plan.files | default('unknown until this version is checked out') }}"
+      network_change: "{{ fwall__now.plan.network | default('unknown') }}"
+      firewall_change: "{{ fwall__now.plan.firewall | default('unknown') }}"
+  when: fwall__run
+  # In check mode this stands for the installer, which does not run.
+  changed_when: ansible_check_mode
+
+- name: Take over a router only as it is
+  ansible.builtin.assert:
+    that: >-
+      not fwall__now.booted or fwall__now.managed or fwall_allow_adoption_changes | bool
+      or fwall__now.plan.files | default([]) | length == 0
+    fail_msg: >-
+      This router was installed by hand, and taking it over would change {{ fwall__now.plan.files | default([]) | join(', ') }}.
+      The router was not changed. Compare its config.env with the variables (tasks_from: compare). If the files were edited in your
+      clone, for example with DHCP reservations, put those edits in a fork and set fwall_repo_url. To accept the changes, set
+      fwall_allow_adoption_changes: true.
+    quiet: true
+
+- name: Install or deploy
+  ansible.builtin.include_tasks: transaction.yml
+  when: fwall__run and not ansible_check_mode
+
+- name: Reboot if fwall needs it
+  ansible.builtin.include_tasks: reboot.yml
+  when: not ansible_check_mode
+
+- name: Prove that the router works
+  ansible.builtin.include_tasks: verify.yml
+  when:
+    - fwall__now.booted
+    - not (ansible_check_mode and fwall__run)
+
+- name: Record the verified state
+  ansible.builtin.copy:
+    dest: "{{ fwall__state_file }}"
+    content: >-
+      {{ {'version': fwall__commit, 'salt': fwall__salt, 'settings_sha256': (fwall__salt ~ fwall__config) | hash('sha256'),
+          'time': now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ')} | to_nice_json }}
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    fwall__salt: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+  no_log: true
+  when:
+    - fwall__now.booted
+    - not ansible_check_mode
+    - not (fwall__now.state.status == 'ok' and fwall__now.state.settings_match and fwall__now.state.version == fwall__commit)

@@ -1,0 +1,46 @@
+---
+- name: Report whether a reboot is needed
+  ansible.builtin.set_fact:
+    fwall_reboot_required: "{{ fwall__now.reboot | length > 0 }}"
+
+- name: Say that a reboot is needed
+  ansible.builtin.debug:
+    msg: >-
+      REBOOT NEEDED: {{ fwall__now.reboot | join('; ') }}. Not done, because fwall_allow_reboot is false.
+      {{ fwall__now.booted | ternary('', 'Until then the router was not checked and this installation is not recorded as good.') }}
+  when: fwall_reboot_required and not fwall_allow_reboot | bool
+
+- name: Reboot
+  when: fwall_reboot_required and fwall_allow_reboot | bool
+  block:
+    # After the reboot nothing rolls back, so refuse the one case that is certain to end in a lockout.
+    - name: Check that this login does not come in through the WAN card
+      ansible.builtin.assert:
+        that: >-
+          fwall__now.nics[fwall__now.login_nic] | default('') in
+          ([fwall_mgmt_mac, fwall_lan_mac] | map('lower') | reject('equalto', '') | list)
+        fail_msg: >-
+          Not rebooting: this login comes in through {{ fwall__now.login_nic or 'an unknown card' }}, which will be neither the
+          management nor the LAN port. fwall accepts no SSH there, so this role could not reach the router again. Everything is
+          installed. Reboot it at the console, then run this again over the management port.
+        quiet: true
+
+    - name: Reboot into the new setup
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+        msg: "fwall: {{ fwall__now.reboot | join('; ') }}"
+
+    - name: Look at the router again
+      ansible.builtin.include_tasks: look.yml
+      vars:
+        fwall_version: "{{ fwall__commit }}" # noqa: var-naming
+
+    - name: Check that the reboot did it
+      ansible.builtin.assert:
+        that: fwall__now.booted and fwall__now.reboot | length == 0
+        fail_msg: "Still not as wanted after the reboot: {{ fwall__now.reboot | join('; ') }}. See: journalctl -b -u nftables"
+        quiet: true
+
+    - name: Report that no reboot is needed any more
+      ansible.builtin.set_fact:
+        fwall_reboot_required: false

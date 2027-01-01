@@ -1,0 +1,16 @@
+---
+- name: Look at the machine
+  ansible.builtin.include_tasks: look.yml
+
+- name: Stop if the settings are not valid
+  ansible.builtin.assert:
+    that: fwall__now.config_error is none
+    fail_msg: "The settings are refused by render.py: {{ fwall__now.config_error }}"
+    quiet: true
+
+- name: Differences between the config.env and the variables
+  ansible.builtin.debug:
+    msg: >-
+      {{ (fwall__now.differences is none)
+         | ternary('There is no ' ~ (fwall_compare_config | default(fwall_checkout_dir ~ '/config.env')),
+                   (fwall__now.differences | default([], true) | length == 0) | ternary('No differences.', fwall__now.differences)) }}

@@ -1,0 +1,8 @@
+---
+profile: production
+offline: true
+exclude_paths:
+  - tests/
+skip_list:
+  # The variables carry the name of the repository (fwall_*), not of the role (router_*).
+  - var-naming[no-role-prefix]

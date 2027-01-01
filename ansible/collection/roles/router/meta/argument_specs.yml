@@ -1,0 +1,265 @@
+---
+argument_specs:
+  main:
+    short_description: Install or change a fwall router, and keep the change only if a new login proves that it works.
+    options: &options
+      fwall_version:
+        type: str
+        description: "Full commit SHA of the fwall repository to install. A branch or tag only with fwall_allow_unpinned."
+        required: true
+      fwall_repo_url:
+        type: str
+        description: "Where to fetch it. Use a fork for DHCP reservations, local names and rule exceptions: fwall keeps them in its files."
+        default: https://github.com/realsystem/fwall.git
+      fwall_checkout_dir:
+        type: str
+        description: "Checkout on the router, owned by root. Never your own clone."
+        default: /opt/realsystem/fwall
+      fwall_allow_unpinned:
+        type: bool
+        description: "Accept a branch or tag as version."
+        default: false
+      fwall_allow_first_install:
+        type: bool
+        description: "Turn a plain Ubuntu machine into a router."
+        default: false
+      fwall_allow_reboot:
+        type: bool
+        description: "Reboot when fwall needs it: after the first installation, and when a network card changes its role."
+        default: false
+      fwall_allow_adoption_changes:
+        type: bool
+        description: "On a router installed by hand, let the first run change files. Off, it only takes over a router that already matches."
+        default: false
+      fwall_accept_example_values:
+        type: list
+        description: "Settings that may keep the example value, because there is no such machine. Without a log server, put siem_server_ip here."
+        elements: str
+        choices: [admin_ips, nvr_ip, siem_server_ip, prometheus_ip]
+        default: []
+      fwall_firewall_allow:
+        type: list
+        description: "Who must reach which port of the router. Creates no rules: fwall has a fixed zone matrix, and every entry must already fit it."
+        elements: dict
+        options:
+          address: {type: str, required: true, description: IPv4 address or network.}
+          port: {type: int, required: true, description: Port on the router.}
+          proto: {type: str, default: tcp, choices: [tcp, udp], description: Protocol.}
+          service: {type: str, description: Name for messages.}
+        default: []
+      fwall_require_wan:
+        type: bool
+        description: "Without internet a change is not kept and the check fails. Turn it off for a bench test without WAN."
+        default: true
+      fwall_verify_ignore:
+        type: list
+        description: "Names of fwall-health checks that only warn, for example siem while the log server is not built yet."
+        elements: str
+        default: []
+      fwall_hostname:
+        type: str
+        description: "Host name of the router."
+        default: fwall
+      fwall_domain:
+        type: str
+        description: "Local DNS zone."
+        default: home.arpa
+      fwall_timezone:
+        type: str
+        description: "Time zone name."
+        default: America/Los_Angeles
+      fwall_wan_if:
+        type: str
+        description: "Name that the internet card gets."
+        default: wan0
+      fwall_wan_type:
+        type: str
+        description: "wifi joins a wireless network instead, for a test. Its password is stored by `install.sh setup` on the machine."
+        choices: [ethernet, wifi]
+        default: ethernet
+      fwall_wan_mac:
+        type: str
+        description: "Permanent MAC address of the internet card (`ethtool -P NIC`)."
+        required: true
+      fwall_lan_sfp_if:
+        type: str
+        description: "Name that the LAN card gets."
+        default: lan0
+      fwall_lan_mac:
+        type: str
+        description: "Permanent MAC address of the LAN card. Empty means no LAN card yet, the router then serves no one."
+        default: ""
+      fwall_lan_untagged_main:
+        type: bool
+        description: "Main is untagged on the LAN port, for a computer or a plain switch. SSH is then open to all of Main."
+        default: false
+      fwall_mgmt_mac:
+        type: str
+        description: "Permanent MAC address of the management card, SSH only. Strongly advised with this role, because its rules never change."
+        default: ""
+      fwall_mgmt_dhcp:
+        type: bool
+        description: "The management port sits in an existing network and also takes an address there."
+        default: false
+      fwall_isp_gw_ip:
+        type: str
+        description: "LAN address of the ISP gateway. The only private address that the firewall accepts on the WAN."
+        required: true
+      fwall_main_vlan:
+        type: int
+        description: "VLAN ID of Main."
+        default: 10
+      fwall_main_gw_cidr:
+        type: str
+        description: "Router address there, with prefix."
+        default: 10.10.10.1/24
+      fwall_main_pool:
+        type: str
+        description: "DHCP pool there, first and last address with a dash."
+        default: 10.10.10.100-10.10.10.239
+      fwall_lab_vlan:
+        type: int
+        description: "VLAN ID of Lab."
+        default: 20
+      fwall_lab_gw_cidr:
+        type: str
+        description: "Router address there, with prefix."
+        default: 10.10.20.1/24
+      fwall_lab_pool:
+        type: str
+        description: "DHCP pool there, first and last address with a dash."
+        default: 10.10.20.100-10.10.20.239
+      fwall_iot_vlan:
+        type: int
+        description: "VLAN ID of IOT."
+        default: 30
+      fwall_iot_gw_cidr:
+        type: str
+        description: "Router address there, with prefix."
+        default: 10.10.30.1/24
+      fwall_iot_pool:
+        type: str
+        description: "DHCP pool there, first and last address with a dash."
+        default: 10.10.30.100-10.10.30.239
+      fwall_oob_vlan:
+        type: int
+        description: "VLAN ID of OOB."
+        default: 99
+      fwall_oob_gw_cidr:
+        type: str
+        description: "Router address there, with prefix."
+        default: 10.10.99.1/24
+      fwall_oob_pool:
+        type: str
+        description: "DHCP pool there, first and last address with a dash."
+        default: 10.10.99.100-10.10.99.199
+      fwall_admin_ips:
+        type: list
+        description: "Main addresses that may SSH to the router and reach OOB. An empty list means none."
+        elements: str
+        required: true
+      fwall_nvr_ip:
+        type: str
+        description: "Address of the camera recorder."
+        required: true
+      fwall_siem_server_ip:
+        type: str
+        description: "Address of the log server."
+        required: true
+      fwall_prometheus_ip:
+        type: str
+        description: "The only host that may read metrics."
+        required: true
+      fwall_wg_enable:
+        type: bool
+        description: "WireGuard server."
+        default: true
+      fwall_wg_port:
+        type: int
+        description: "WireGuard UDP port."
+        default: 51820
+      fwall_wg_gw_cidr:
+        type: str
+        description: "Tunnel address of the router, with prefix."
+        default: 10.10.200.1/24
+      fwall_wg_admin_ips:
+        type: list
+        description: "Tunnel addresses with admin rights."
+        elements: str
+        default: []
+      fwall_tailscale_enable:
+        type: bool
+        description: "Accept traffic from tailscale0."
+        default: false
+      fwall_suricata_source:
+        type: str
+        description: "Where Suricata comes from. Used by the first installation, a deploy cannot change it."
+        choices: [ppa, archive]
+        default: ppa
+      fwall_suricata_cpus:
+        type: list
+        description: "Physical cores that inspect traffic, one queue each."
+        elements: int
+        default: [1, 2, 3]
+      fwall_ips_east_west:
+        type: bool
+        description: "Also inspect Main to Lab traffic."
+        default: false
+      fwall_dns_blocklist_url:
+        type: str
+        description: "Blocklist in RPZ format, https."
+        default: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/rpz/pro.txt
+      fwall_siem_type:
+        type: str
+        description: "Kind of log server."
+        choices: [loki, opensearch]
+        default: loki
+      fwall_siem_port:
+        type: int
+        description: "Port of the log server."
+        default: 3100
+      fwall_webhook_url:
+        type: str
+        description: "Alert webhook. Secret. Empty means journal only."
+        no_log: true
+        default: ""
+      fwall_vector_version:
+        type: str
+        description: "Vector release."
+        default: 0.63.0
+      fwall_vector_sha256:
+        type: str
+        description: "Checksum of that release's amd64 package."
+        default: e895864f73aecf91aa0dd568715cbe7baa95746cd04480200e66157a832a1bcd
+  validate:
+    short_description: Check all input and the machine. Changes nothing, needs no checkout.
+    options: *options
+  compare:
+    short_description: Show how an existing config.env differs from the variables, without secrets.
+    options:
+      <<: *options
+      fwall_compare_config:
+        type: str
+        description: "The config.env on the router to compare, for example /home/me/fwall/config.env. Default is the one of this role."
+  verify:
+    short_description: Check a running router. Changes nothing.
+    options:
+      fwall_accept_example_values:
+        type: list
+        description: "Settings that may keep the example value, because there is no such machine. Without a log server, put siem_server_ip here."
+        elements: str
+        choices: [admin_ips, nvr_ip, siem_server_ip, prometheus_ip]
+        default: []
+      fwall_require_wan:
+        type: bool
+        description: "Without internet a change is not kept and the check fails. Turn it off for a bench test without WAN."
+        default: true
+      fwall_verify_ignore:
+        type: list
+        description: "Names of fwall-health checks that only warn, for example siem while the log server is not built yet."
+        elements: str
+        default: []
+      fwall_vector_version:
+        type: str
+        description: "Vector release."
+        default: 0.63.0

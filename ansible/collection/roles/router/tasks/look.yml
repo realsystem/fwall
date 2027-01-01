@@ -1,0 +1,33 @@
+---
+# Fills fwall__now. Reads only, also in check mode. The settings go in by standard input, because they hold the webhook.
+- name: Look at the router
+  ansible.builtin.command:
+    argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', 'inspect_router.py') }}"]
+    stdin: >-
+      {{ {'config': fwall__config, 'render': lookup('ansible.builtin.file', 'render.py'),
+          'example': fwall__example, 'checkout': fwall_checkout_dir, 'state_file': fwall__state_file,
+          'version': fwall_version, 'allow': fwall_firewall_allow,
+          'compare_with': fwall_compare_config | default('')} | to_json }}
+  register: fwall__look
+  changed_when: false
+  check_mode: false
+  no_log: true
+  # A change that waits for confirmation ends by itself, after 60 to 150 s: someone confirms it or it is rolled back.
+  until: (fwall__look.stdout | default('{}', true) | from_json).pending | default([]) | length == 0
+  retries: "{{ (fwall__patient | default(false) and not ansible_check_mode) | ternary(20, 0) }}"
+  delay: 10
+  failed_when: false
+
+- name: Stop if looking failed
+  ansible.builtin.assert:
+    that:
+      - fwall__look.rc | default(1) == 0
+      - (fwall__look.stdout | from_json).crash is not defined
+    fail_msg: >-
+      Could not inspect the machine: {{ (fwall__look.stdout | default('{}', true) | from_json).crash | default('python3 did not run') }}.
+      Is python3 installed, and does the playbook set become?
+    quiet: true
+
+- name: Keep what was found
+  ansible.builtin.set_fact:
+    fwall__now: "{{ fwall__look.stdout | from_json }}"
