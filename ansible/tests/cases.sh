@@ -95,6 +95,16 @@ if group 3 "nothing to do"; then
 	before=$(state; R 'systemctl show -P ActiveEnterTimestampMonotonic suricata unbound kea-dhcp4-server vector ssh nftables')
 	is "second run" "$(P "$GOOD")" "$same"
 	is "touches and restarts nothing" "$(state; R 'systemctl show -P ActiveEnterTimestampMonotonic suricata unbound kea-dhcp4-server vector ssh nftables')" "$before"
+	R 'nft delete table inet fwall; nft add element inet fwall_dyn ban4 "{ 198.51.100.7 timeout 1h }"; systemctl stop unbound kea-dhcp4-server fwall-health.timer' >/dev/null
+	is "lost rules, stopped services: check mode names them" "$(P "$GOOD" --check | grep -c failed=; said 'would load or start again: nftables, unbound, kea-dhcp4-server, fwall-health.timer')" "1*[1-9]"
+	is "check mode leaves them" "$(R 'nft list tables | grep -c "inet fwall$"')" 0
+	is "the next run repairs them" "$(P "$GOOD")" "$good"
+	is "all is back" "$(state)" "${before%%$'\n'*}"
+	is "the bans stay" "$(R 'nft list set inet fwall_dyn ban4 | grep -c 198.51.100.7')" 1
+	R 'nft insert rule inet fwall input tcp dport 9999 accept' >/dev/null
+	is "a rule added by hand" "$(P "$GOOD")" "$good"
+	is "is gone" "$(state)" "${before%%$'\n'*}"
+	is "then nothing" "$(P "$GOOD")" "$same"
 	is "a new commit without new files" "$(P "$DOCS")" "$good"
 	is "the secret is in no log" "$(cat ./run-*.log | grep -c TOPSECRET)" 0
 fi
